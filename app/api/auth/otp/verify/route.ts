@@ -39,7 +39,7 @@ export async function POST(request: Request) {
 
   if (!user) {
     // Create account. Need name for signup; fallback to identifier.
-    const name = typeof body.name === "string" && body.name.trim().length >= 2 ? body.name.trim() : (parsed.kind === "email" ? parsed.value.split("@")[0] : parsed.value);
+    const name = typeof body.name === "string" && body.name.trim().length >= 2 ? body.name.trim() : (parsed.kind === "email" ? parsed.value.split("@")[0] : "New user");
     // Block checks.
     if (parsed.kind === "email") {
       const blockedEmail = findEmailBlock(parsed.value);
