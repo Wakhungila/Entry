@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-context";
+import ThemeToggle from "@/components/theme-toggle";
 import { initials } from "@/lib/format";
 
 export default function SiteHeader() {
@@ -44,6 +45,7 @@ export default function SiteHeader() {
   const navItems = [
     { href: "/", label: "Discover", active: pathname === "/" || pathname.startsWith("/events/") },
     { href: "/tickets", label: "Tickets", active: pathname.startsWith("/tickets") },
+    ...(user ? [{ href: "/saved", label: "Saved", active: pathname.startsWith("/saved") }] : []),
     { href: "/organize", label: "Organize", active: pathname.startsWith("/organize") },
     ...(user?.role === "admin"
       ? [{ href: "/admin", label: "Admin", active: pathname.startsWith("/admin") }]
@@ -81,6 +83,7 @@ export default function SiteHeader() {
         </nav>
 
         <div className="header-actions">
+          <ThemeToggle />
           {user ? (
             <>
               <Link href="/organize/new" className="btn btn-primary btn-sm header-create">

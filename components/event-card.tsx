@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import type { CSSProperties } from "react";
 import { ArrowUpRight, MapPin } from "lucide-react";
+import SavedButton from "@/components/saved-button";
 import {
   formatDateParts,
   formatShortDate,
@@ -43,6 +44,7 @@ export default function EventCard({ event, index = 0, basePath = "/events" }: Ev
         ) : lowStock ? (
           <span className="badge badge-few">Few left</span>
         ) : null}
+        <SavedButton eventId={event.id} />
         <span className="event-arrow" aria-hidden="true">
           <ArrowUpRight size={20} />
         </span>

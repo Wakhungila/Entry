@@ -20,6 +20,8 @@
   --red-soft: #fbe6e1;
   --amber: #8f6400;
   --amber-soft: #fcedc8;
+  --blue-soft: #e7edf9;
+  --purple-soft: #efe8fa;
   --dark: #171613;
   --dark-2: #24221d;
   --radius-sm: 12px;
@@ -116,7 +118,7 @@ code {
 
 ::selection {
   background: var(--orange);
-  color: #1a0c06;
+  color: var(--ink);
 }
 
 :focus-visible {
@@ -376,7 +378,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
 
 .btn-accent {
   background: var(--orange);
-  color: #1d0c05;
+  color: var(--ink);
   font-weight: 650;
 }
 
@@ -398,7 +400,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
 
 .btn-ghost-light {
   background: transparent;
-  color: var(--card);
+  color: #f3f0e8;
   border-color: rgba(243, 240, 232, 0.24);
 }
 
@@ -460,7 +462,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: rgba(243, 240, 232, 0.86);
+  background: color-mix(in srgb, var(--paper) 86%, transparent);
   -webkit-backdrop-filter: blur(18px) saturate(1.25);
   backdrop-filter: blur(18px) saturate(1.25);
   border-bottom: 1px solid var(--line);
@@ -498,7 +500,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   gap: 2px;
   padding: 4px;
   border-radius: 999px;
-  background: rgba(21, 21, 19, 0.055);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
 
 .nav-link {
@@ -508,8 +510,8 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   padding: 0 17px;
   border-radius: 999px;
   font-size: 14px;
-  font-weight: 560;
-  color: var(--ink-2);
+  font-weight: 600;
+  color: color-mix(in srgb, var(--ink) 78%, transparent);
   transition:
     color 0.18s ease,
     background 0.22s ease,
@@ -524,8 +526,8 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   background: var(--card);
   color: var(--ink);
   box-shadow:
-    0 1px 2px rgba(21, 21, 19, 0.1),
-    0 0 0 1px rgba(21, 21, 19, 0.05);
+    0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--ink) 5%, transparent);
 }
 
 .header-actions {
@@ -583,7 +585,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
 
 .avatar-btn:hover {
   border-color: var(--line-strong);
-  box-shadow: 0 6px 16px -10px rgba(21, 21, 19, 0.5);
+  box-shadow: 0 6px 16px -10px color-mix(in srgb, var(--ink) 50%, transparent);
 }
 
 .avatar,
@@ -627,7 +629,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   border: 1px solid var(--line);
   border-radius: 22px;
   background: var(--card);
-  box-shadow: 0 28px 64px -24px rgba(21, 21, 19, 0.4);
+  box-shadow: 0 28px 64px -24px color-mix(in srgb, var(--ink) 40%, transparent);
   transform-origin: top right;
   animation: menu-in 0.24s var(--ease) both;
 }
@@ -688,7 +690,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
 
 .user-menu-links a:hover,
 .user-menu-signout:hover {
-  background: rgba(21, 21, 19, 0.055);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
 }
 
 .user-menu-signout {
@@ -919,7 +921,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   height: 36px;
   border: 1px solid var(--line);
   border-radius: 50%;
-  background: rgba(251, 249, 244, 0.86);
+  background: color-mix(in srgb, var(--card) 86%, transparent);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   color: var(--ink);
@@ -1013,7 +1015,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   width: 100%;
   border: 1px solid var(--line);
   border-radius: 13px;
-  background: #fffdf9;
+  background: var(--card);
   color: var(--ink);
   font-size: 15px;
   line-height: 1.45;
@@ -1047,7 +1049,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
 .field select:focus {
   outline: none;
   border-color: var(--ink);
-  background: #fff;
+  background: var(--card);
   box-shadow: 0 0 0 3px rgba(21, 21, 19, 0.08);
 }
 
@@ -1298,7 +1300,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   padding: 64px 24px;
   border: 1px dashed var(--line-strong);
   border-radius: 26px;
-  background: rgba(251, 249, 244, 0.45);
+  background: color-mix(in srgb, var(--card) 45%, transparent);
   text-align: center;
 }
 
@@ -1494,4 +1496,141 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   .toast {
     border-radius: 18px;
   }
+}
+
+/* Accessibility: visible focus */
+:focus-visible {
+  outline: 2px solid #ff5a1f;
+  outline-offset: 2px;
+}
+
+/* Mobile-first improvements */
+@media (max-width: 640px) {
+  .modal, .checkout { width: 100% !important; max-width: 100% !important; margin: 0 !important; border-radius: 0 !important; }
+  .btn, button { min-height: 44px; }
+  input, select, textarea { font-size: 16px; }
+  .field-grid.two { grid-template-columns: 1fr !important; }
+  .device-scan-stats { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .device-scan-stats strong { font-size: 20px; }
+  .scan-offline-banner { background: var(--amber-soft); color: var(--amber); padding: 10px 12px; border-radius: 10px; margin-bottom: 12px; font-size: 14px; }
+}
+
+/* Mobile: admin and organizer screens */
+@media (max-width: 720px) {
+  .admin-grid, .stats-grid, .organizer-grid { grid-template-columns: 1fr !important; }
+  table { display: block; width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .wallet-card, .order-card { padding: 16px; }
+}
+
+/* Mobile: admin shell and tables */
+@media (max-width: 720px) {
+  .admin-bar-inner { flex-wrap: wrap; gap: 8px; }
+  .admin-tabs { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; flex-wrap: nowrap; }
+  .admin-tab { white-space: nowrap; }
+  .admin-mini-row { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .stat-grid { grid-template-columns: 1fr 1fr; }
+  .admin-access-grid { grid-template-columns: 1fr; }
+  .admin-table-wrap { margin: 0 -20px; padding: 0 20px; }
+  .admin-table { font-size: 13px; }
+  .admin-table th, .admin-table td { padding: 8px 6px; }
+}
+@media (max-width: 460px) {
+  .admin-mini-row { grid-template-columns: 1fr; }
+  .stat-grid { grid-template-columns: 1fr; }
+}
+
+/* Dark mode */
+html.dark, html[data-theme="dark"] {
+  --paper: #171613;
+  --paper-soft: #24221d;
+  --card: #1f1e1a;
+  --ink: #f3f0e8;
+  --ink-2: #b8b3a6;
+  --ink-3: #8a8578;
+  --line: rgba(243, 240, 232, 0.12);
+  --line-strong: rgba(243, 240, 232, 0.24);
+  --green-soft: #1a2e24;
+  --red-soft: #2e1a17;
+  --amber-soft: #2e2614;
+  --blue-soft: #1a2333;
+  --purple-soft: #231a33;
+  color-scheme: dark;
+}
+html.dark body, html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
+
+.theme-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.saved-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+}
+.saved-btn.saved { color: var(--red); }
+
+/* Dark mode: core surfaces */
+html.dark .panel, html[data-theme="dark"] .panel,
+html.dark .card, html[data-theme="dark"] .card,
+html.dark .gate, html[data-theme="dark"] .gate,
+html.dark .auth-panel, html[data-theme="dark"] .auth-panel,
+html.dark .modal-panel, html[data-theme="dark"] .modal-panel,
+html.dark .admin-panel, html[data-theme="dark"] .admin-panel,
+html.dark .stat-card, html[data-theme="dark"] .stat-card,
+html.dark .wallet-card, html[data-theme="dark"] .wallet-card,
+html.dark .order-card, html[data-theme="dark"] .order-card,
+html.dark .admin-mini, html[data-theme="dark"] .admin-mini,
+html.dark .empty-state, html[data-theme="dark"] .empty-state,
+html.dark .toast, html[data-theme="dark"] .toast {
+  background: var(--card);
+  color: var(--ink);
+  border-color: var(--line);
+}
+html.dark .admin-table th, html[data-theme="dark"] .admin-table th,
+html.dark .admin-table td, html[data-theme="dark"] .admin-table td {
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+.theme-toggle-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.theme-toggle-opt {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.theme-toggle-opt.active {
+  background: var(--paper-soft);
+  color: var(--ink);
 }

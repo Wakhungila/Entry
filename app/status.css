@@ -95,7 +95,7 @@
   padding: 26px 28px 24px;
   border-radius: 26px;
   background: var(--dark);
-  color: var(--paper);
+  color: #f3f0e8;
   box-shadow: var(--shadow-float);
   transform: rotate(2.4deg);
   overflow: hidden;

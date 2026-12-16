@@ -456,7 +456,7 @@
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: #fffdf9;
+  background: var(--card);
 }
 
 .tier-edit-head {
@@ -690,7 +690,7 @@
 
 .form-publish .btn-primary {
   background: var(--orange);
-  color: #1d0c05;
+  color: var(--ink);
 }
 
 .form-publish .btn-primary:hover {
@@ -888,7 +888,7 @@
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: #fffdf9;
+  background: var(--card);
   color: var(--ink-3);
   transition:
     border-color 0.18s ease,
@@ -1141,8 +1141,8 @@
   border-color: var(--dark);
   background:
     radial-gradient(360px 260px at 95% 100%, rgba(255, 90, 31, 0.38), transparent 70%),
-    var(--dark);
-  color: var(--paper);
+        var(--dark);
+   color: #f3f0e8;
 }
 
 .door-panel h2 {
@@ -1591,7 +1591,7 @@
     padding: 8px;
     border: 1px solid var(--line);
     border-radius: 22px;
-    background: rgba(251, 249, 244, 0.94);
+    background: color-mix(in srgb, var(--card) 94%, transparent);
     -webkit-backdrop-filter: blur(16px);
     backdrop-filter: blur(16px);
     box-shadow: 0 20px 44px -20px rgba(21, 21, 19, 0.45);
@@ -2104,7 +2104,7 @@
   padding: 14px;
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: #fffdf9;
+  background: var(--card);
   transition:
     border-color 0.2s ease,
     box-shadow 0.2s ease;

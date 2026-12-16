@@ -78,10 +78,14 @@ function blockedPage(rule: AccessRule): string {
 }
 
 export function proxy(request: NextRequest) {
+  const start = Date.now();
   const ip = getClientIp(request.headers);
   const userAgent = request.headers.get("user-agent") ?? "";
   const rule = findRequestBlock(ip, userAgent);
-  if (!rule) return NextResponse.next();
+  if (!rule) {
+    console.log(JSON.stringify({ ts: new Date().toISOString(), method: request.method, path: request.nextUrl.pathname, ip, ms: Date.now() - start }));
+    return NextResponse.next();
+  }
 
   const { pathname } = request.nextUrl;
   logBlockHit(rule, pathname, request.method, ip, userAgent);

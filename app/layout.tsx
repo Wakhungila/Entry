@@ -12,6 +12,7 @@ import "./flows.css";
 import "./organizer.css";
 import "./admin.css";
 import "./status.css";
+import { ThemeProvider } from "@/components/theme-provider";
 import AppProvider from "@/components/app-provider";
 import OfflineSupport from "@/components/offline-support";
 import SiteFooter from "@/components/site-footer";
@@ -35,21 +36,22 @@ export const viewport: Viewport = {
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const user = await getSessionUser();
-
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body>
         <a href="#main" className="skip-link">
           Skip to content
         </a>
-        <AppProvider initialUser={user}>
-          <SiteHeader />
-          <main id="main" className="site-main">
-            {children}
-          </main>
-          <SiteFooter />
-          <OfflineSupport />
-        </AppProvider>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          <AppProvider initialUser={user}>
+            <SiteHeader />
+            <main id="main" className="site-main">
+              {children}
+            </main>
+            <SiteFooter />
+            <OfflineSupport />
+          </AppProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

@@ -283,12 +283,51 @@ function initSchema(db: DatabaseSync) {
   ensureColumn(db, "users", "contact_email", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "users", "contact_phone", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "users", "website", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "users", "paystack_subaccount_code", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "users", "kyc_status", "TEXT NOT NULL DEFAULT 'pending'");
   ensureColumn(db, "events", "sales_paused", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "tickets", "checked_in_by", "TEXT");
   ensureColumn(db, "tickets", "checkin_method", "TEXT");
   ensureColumn(db, "tickets", "checkin_device_id", "TEXT");
   ensureColumn(db, "tickets", "checkin_device_name", "TEXT");
-  db.prepare("UPDATE tickets SET checkin_method = 'seed' WHERE checked_in_at IS NOT NULL AND checkin_method IS NULL").run();
+  ensureColumn(db, "orders", "payment_status", "TEXT NOT NULL DEFAULT 'paid'");
+  ensureColumn(db, "orders", "paystack_reference", "TEXT");
+  ensureColumn(db, "orders", "payment_provider", "TEXT NOT NULL DEFAULT 'demo'");
+  ensureColumn(db, "orders", "refunded_cents", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "orders", "refunded_at", "TEXT");
+  ensureColumn(db, "tickets", "status", "TEXT NOT NULL DEFAULT 'active'");
+  ensureColumn(db, "tickets", "refunded_at", "TEXT");
+  db.prepare("UPDATE orders SET payment_status = 'paid' WHERE payment_status IS NULL OR payment_status = ''").run();
+  db.prepare("UPDATE tickets SET status = 'active' WHERE status IS NULL OR status = ''").run();
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS promo_codes (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      discount_type TEXT NOT NULL,
+      discount_value INTEGER NOT NULL,
+      max_uses INTEGER,
+      uses INTEGER NOT NULL DEFAULT 0,
+      expires_at TEXT,
+      event_id TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS waitlist (
+      id TEXT PRIMARY KEY,
+      event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS saved_events (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, event_id)
+    );
+  `);
+  ensureColumn(db, "orders", "promo_code", "TEXT");
+  ensureColumn(db, "orders", "discount_cents", "INTEGER NOT NULL DEFAULT 0");
 }
 
 /* -------------------------------------------------------------------------- */
@@ -986,6 +1025,39 @@ export function getPublicEventSummaries(): EventSummary[] {
     .map((row) => mapSummary(row, tierMap.get(row.id) ?? []));
 }
 
+export function getSavedEventSummaries(userId: string): EventSummary[] {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT e.*, COALESCE(NULLIF(u.org_name, ''), u.name) AS organizer_name
+    FROM saved_events s JOIN events e ON e.id = s.event_id JOIN users u ON u.id = e.organizer_id
+    WHERE s.user_id = ? AND e.status = 'published'
+    ORDER BY s.created_at DESC
+  `).all(userId) as unknown as EventRow[];
+  const tierRows = db.prepare("SELECT * FROM tiers ORDER BY sort_order ASC, rowid ASC").all() as unknown as TierRow[];
+  const tierMap = groupTiers(tierRows);
+  return rows.map((row) => mapSummary(row, tierMap.get(row.id) ?? []));
+}
+
+export function saveEvent(userId: string, eventId: string): void {
+  const db = getDb();
+  db.prepare("INSERT OR IGNORE INTO saved_events (user_id, event_id, created_at) VALUES (?, ?, ?)").run(
+    userId,
+    eventId,
+    new Date().toISOString(),
+  );
+}
+
+export function unsaveEvent(userId: string, eventId: string): void {
+  const db = getDb();
+  db.prepare("DELETE FROM saved_events WHERE user_id = ? AND event_id = ?").run(userId, eventId);
+}
+
+export function isEventSaved(userId: string, eventId: string): boolean {
+  const db = getDb();
+  const row = db.prepare("SELECT 1 FROM saved_events WHERE user_id = ? AND event_id = ?").get(userId, eventId);
+  return !!row;
+}
+
 export function getEventDetailBySlug(slug: string): EventDetail | null {
   const db = getDb();
   const row = db.prepare(`
@@ -1198,6 +1270,7 @@ export function createOrder(
   buyerEmail: string,
   eventId: string,
   items: CheckoutItem[],
+  payment?: { reference?: string; provider?: string },
 ): OrderConfirmation {
   const db = getDb();
   const event = db.prepare("SELECT id, title, status, sales_paused, ends_at FROM events WHERE id = ?").get(eventId) as unknown as
@@ -1245,11 +1318,31 @@ export function createOrder(
     const reference = newOrderReference();
     const createdAt = new Date().toISOString();
 
+    // Idempotency: if this payment reference already finalized, return the existing order.
+    if (payment?.reference) {
+      const existing = db.prepare("SELECT id FROM orders WHERE paystack_reference = ?").get(payment.reference) as unknown as { id: string } | undefined;
+      if (existing) {
+        // Return a minimal confirmation; caller should re-fetch if needed.
+        const row = db.prepare("SELECT reference, subtotal_cents, fee_cents, total_cents FROM orders WHERE id = ?").get(existing.id) as unknown as {
+          reference: string; subtotal_cents: number; fee_cents: number; total_cents: number;
+        };
+        const tks = db.prepare("SELECT t.id, t.code, t.attendee_name, tr.name AS tier_name FROM tickets t JOIN tiers tr ON tr.id = t.tier_id WHERE t.order_id = ?").all(existing.id) as unknown as { id: string; code: string; attendee_name: string; tier_name: string }[];
+        return {
+          orderId: existing.id,
+          reference: row.reference,
+          subtotalCents: row.subtotal_cents,
+          feeCents: row.fee_cents,
+          totalCents: row.total_cents,
+          tickets: tks.map((t) => ({ id: t.id, code: t.code, attendeeName: t.attendee_name, tierName: t.tier_name ?? "Ticket", checkedInAt: null })),
+        };
+      }
+    }
+
     db.prepare(`
       INSERT INTO orders
-        (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, buyer_name, buyer_email, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?, ?)
-    `).run(orderId, userId, eventId, reference, subtotal, feeCents, totalCents, buyerName, buyerEmail, createdAt);
+        (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, paystack_reference, payment_provider)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', 'paid', ?, ?, ?, ?, ?)
+    `).run(orderId, userId, eventId, reference, subtotal, feeCents, totalCents, buyerName, buyerEmail, createdAt, payment?.reference ?? null, payment?.provider ?? "paystack");
 
     const insertTicket = db.prepare(`
       INSERT INTO tickets (id, order_id, event_id, tier_id, code, attendee_name, checked_in_at, created_at)
@@ -1276,6 +1369,45 @@ export function createOrder(
     }
     throw error;
   }
+}
+
+export function applyRefund(
+  orderId: string,
+  amountCents: number,
+  ticketIds: string[] = [],
+): { orderId: string; refundedCents: number; status: string } {
+  const db = getDb();
+  const order = db.prepare("SELECT id, total_cents, refunded_cents, status FROM orders WHERE id = ?").get(orderId) as unknown as
+    | { id: string; total_cents: number; refunded_cents: number; status: string }
+    | undefined;
+  if (!order) throw new AppError("Order not found.", 404);
+  const newRefunded = (order.refunded_cents ?? 0) + amountCents;
+  const fullyRefunded = newRefunded >= order.total_cents;
+  const status = fullyRefunded ? "refunded" : "partially_refunded";
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(
+      "UPDATE orders SET refunded_cents = ?, refunded_at = ?, status = CASE WHEN ? = 1 THEN 'refunded' ELSE status END, payment_status = ? WHERE id = ?",
+    ).run(newRefunded, new Date().toISOString(), fullyRefunded ? 1 : 0, status === "refunded" ? "refunded" : "partially_refunded", orderId);
+    if (ticketIds.length) {
+      const stmt = db.prepare("UPDATE tickets SET status = 'refunded', refunded_at = ? WHERE id = ?");
+      for (const tid of ticketIds) stmt.run(new Date().toISOString(), tid);
+      for (const tid of ticketIds) {
+        const t = db.prepare("SELECT tier_id FROM tickets WHERE id = ?").get(tid) as unknown as { tier_id: string } | undefined;
+        if (t) db.prepare("UPDATE tiers SET sold = MAX(0, sold - 1) WHERE id = ?").run(t.tier_id);
+      }
+    }
+    db.exec("COMMIT");
+  } catch (e) {
+    try { db.exec("ROLLBACK"); } catch {}
+    throw e;
+  }
+  return { orderId, refundedCents: newRefunded, status };
+}
+
+export function getOrderByPaymentReference(reference: string) {
+  const db = getDb();
+  return db.prepare("SELECT * FROM orders WHERE paystack_reference = ?").get(reference) as unknown as OrderRow | undefined;
 }
 
 export function getWalletOrders(userId: string): WalletOrder[] {
@@ -1380,18 +1512,21 @@ export function checkInTicket(
 
   const row = db.prepare(`
     SELECT t.id, t.attendee_name AS name, o.buyer_email AS email, tr.name AS tier_name, tr.price_cents,
-           t.code, o.reference AS order_reference, t.checked_in_at, e.title AS event_title
+           t.code, o.reference AS order_reference, t.checked_in_at, t.status AS ticket_status, e.title AS event_title
     FROM tickets t
     JOIN tiers tr ON tr.id = t.tier_id
     JOIN orders o ON o.id = t.order_id
     JOIN events e ON e.id = t.event_id
     WHERE t.event_id = ? AND t.code = ?
-  `).get(eventId, normalized) as unknown as AttendeeRow | undefined;
+  `).get(eventId, normalized) as unknown as (AttendeeRow & { ticket_status?: string }) | undefined;
 
   if (!row) {
     return { status: "invalid", message: "No matching ticket for this event. Check the code and try again." };
   }
   const ticket = { ...mapAttendee(row), eventTitle: row.event_title ?? "" };
+  if (row.ticket_status === "refunded") {
+    return { status: "invalid", message: "This ticket has been refunded." };
+  }
   if (row.checked_in_at) return { status: "already", ticket };
 
   const now = new Date().toISOString();

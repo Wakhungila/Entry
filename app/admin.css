@@ -710,7 +710,7 @@
 .admin-pill.method-list,
 .admin-pill.method-manual,
 .admin-pill.method-camera {
-  background: #e7edf9;
+  background: var(--blue-soft);
   color: #2b4a80;
 }
 
@@ -734,7 +734,7 @@
   height: 32px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: #fffdf9;
+  background: var(--card);
   color: var(--ink-2);
   transition:
     border-color 0.18s ease,
@@ -776,7 +776,7 @@
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background-color: #fffdf9;
+  background-color: var(--card);
   font-size: 12.5px;
   font-weight: 560;
   color: var(--ink);
@@ -895,7 +895,7 @@
   padding: 2px 7px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: #fffdf9;
+  background: var(--card);
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--ink-2);
@@ -919,7 +919,7 @@
   padding: 12px 12px 12px 13px;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: #fffdf9;
+  background: var(--card);
 }
 
 .admin-rule-main {
@@ -975,12 +975,12 @@
 }
 
 .admin-kind.kind-ip {
-  background: #e7edf9;
+  background: var(--blue-soft);
   color: #2b4a80;
 }
 
 .admin-kind.kind-email {
-  background: #fcedc8;
+  background: var(--amber-soft);
   color: #7c5900;
 }
 
@@ -990,7 +990,7 @@
 }
 
 .admin-kind.kind-bot {
-  background: #efe8fa;
+  background: var(--purple-soft);
   color: #5a3f8f;
 }
 

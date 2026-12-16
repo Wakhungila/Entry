@@ -4,10 +4,14 @@ import { attachSessionCookie } from "@/lib/auth";
 import { describeBlock, findUserBlock } from "@/lib/access";
 import { createSession, findUserByEmail } from "@/lib/db";
 import { verifyPassword } from "@/lib/security";
+import { rateLimit, clientIp } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
+  if (!rateLimit(`login:${clientIp(request)}`, 10, 60_000)) {
+    return jsonError("Too many attempts. Try again in a minute.", 429);
+  }
   const body = await readJsonBody(request);
   if (!body) return jsonError("Enter your email and password.");
   const email = typeof body.email === "string" ? body.email.trim() : "";

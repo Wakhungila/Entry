@@ -134,6 +134,29 @@ export default function CheckoutModal({ open, onClose, event, lines, onOrderComp
 
     setBusy(true);
     try {
+      // Prefer real Stripe checkout when configured.
+      const paymentResponse = await fetch("/api/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventId: event.id,
+          buyerName: buyerName.trim(),
+          buyerEmail: buyerEmail.trim(),
+          items: lines.map((line) => ({ tierId: line.tier.id, quantity: line.quantity })),
+        }),
+      });
+      if (paymentResponse.status === 401) {
+        setStep("auth");
+        return;
+      }
+      if (paymentResponse.ok) {
+        const data = (await paymentResponse.json()) as { url?: string };
+        if (data.url) {
+          window.location.href = data.url;
+          return;
+        }
+      }
+      // Fall back to demo order flow if payments are not configured.
       const response = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

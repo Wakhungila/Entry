@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import EventCard from "@/components/event-card";
+import CitySelect from "@/components/city-select";
 import {
   CATEGORIES,
   formatCountdown,
@@ -127,15 +128,12 @@ export default function Discover({ events }: { events: EventSummary[] }) {
               </div>
               <div className="search-city">
                 <MapPin size={17} aria-hidden="true" />
-                <span className="select-wrap">
-                  <select value={city} onChange={(event) => setCity(event.target.value)} aria-label="Filter by city">
-                    <option>{ALL_CITIES}</option>
-                    {cities.map((item) => (
-                      <option key={item}>{item}</option>
-                    ))}
-                  </select>
-                  <ChevronDown size={14} aria-hidden="true" />
-                </span>
+                <CitySelect
+                  value={city}
+                  onChange={setCity}
+                  options={[ALL_CITIES, ...cities]}
+                  ariaLabel="Filter by city"
+                />
               </div>
               <button type="submit" className="btn btn-primary search-btn">
                 Find events
@@ -260,18 +258,15 @@ export default function Discover({ events }: { events: EventSummary[] }) {
                   <ChevronDown size={14} aria-hidden="true" />
                 </span>
               </label>
-              <label className="mini-select">
+              <div className="mini-select">
                 <MapPin size={15} aria-hidden="true" />
-                <span className="select-wrap">
-                  <select value={city} onChange={(event) => setCity(event.target.value)} aria-label="Filter by city">
-                    <option>{ALL_CITIES}</option>
-                    {cities.map((item) => (
-                      <option key={item}>{item}</option>
-                    ))}
-                  </select>
-                  <ChevronDown size={14} aria-hidden="true" />
-                </span>
-              </label>
+                <CitySelect
+                  value={city}
+                  onChange={setCity}
+                  options={[ALL_CITIES, ...cities]}
+                  ariaLabel="Filter by city"
+                />
+              </div>
             </div>
           </div>
 

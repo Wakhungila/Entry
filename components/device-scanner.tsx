@@ -44,6 +44,8 @@ export default function DeviceScanner({ token }: { token: string }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<CheckInResult | null>(null);
+  const [online, setOnline] = useState(true);
+  const [queued, setQueued] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -61,6 +63,18 @@ export default function DeviceScanner({ token }: { token: string }) {
       setLoading(false);
     }
   }, [token]);
+
+  useEffect(() => {
+    setOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    function onOnline() { setOnline(true); }
+    function onOffline() { setOnline(false); }
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     void load();
@@ -189,6 +203,12 @@ export default function DeviceScanner({ token }: { token: string }) {
             <Smartphone size={14} /> {device.name} · Door scanner
           </span>
         </div>
+
+        {!online ? (
+          <div className="scan-offline-banner" role="status">
+            You are offline. Scans will be queued and retried when the connection returns.
+          </div>
+        ) : null}
 
         <header className="device-scan-head reveal">
           <p className="eyebrow">Door check-in · {device.name}</p>

@@ -1,5 +1,5 @@
 /* Entry service worker: keeps the shell fast and shows a designed offline page. */
-const CACHE = "entry-shell-v1";
+const CACHE = "entry-shell-v3";
 const OFFLINE_FALLBACK = "/offline.html";
 
 self.addEventListener("install", (event) => {
@@ -61,17 +61,17 @@ self.addEventListener("fetch", (event) => {
   if (!cacheable) return;
 
   event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request)
-        .then((response) => {
-          if (response && response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-          }
-          return response;
-        })
-        .catch(() => cached || Response.error());
-    }),
+    fetch(request)
+      .then((response) => {
+        if (response && response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+        }
+        return response;
+      })
+      .catch(async () => {
+        const cached = await caches.match(request);
+        return cached || Response.error();
+      }),
   );
 });
