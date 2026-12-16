@@ -1,0 +1,13 @@
+import { NextResponse } from "next/server";
+import { jsonError } from "@/lib/api";
+import { getSessionUser } from "@/lib/auth";
+import { getWalletOrders } from "@/lib/db";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  const user = await getSessionUser();
+  if (!user) return jsonError("Sign in to see your tickets.", 401);
+  return NextResponse.json({ orders: getWalletOrders(user.id) });
+}

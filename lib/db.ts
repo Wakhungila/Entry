@@ -1,0 +1,1406 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+import { AppError } from "@/lib/errors";
+import { feeFor, MAX_TICKETS_PER_ORDER, slugify } from "@/lib/format";
+import { hashPassword, newId, newOrderReference, newScannerToken, newTicketCode } from "@/lib/security";
+import type {
+  Attendee,
+  CheckInResult,
+  CheckoutItem,
+  EventDetail,
+  EventInput,
+  EventSummary,
+  OrderConfirmation,
+  OrganizerEvent,
+  TicketTier,
+  User,
+  WalletOrder,
+  WalletTicket,
+} from "@/lib/types";
+
+type EventRow = {
+  id: string;
+  slug: string;
+  organizer_id: string;
+  title: string;
+  category: string;
+  tagline: string;
+  description: string;
+  starts_at: string;
+  ends_at: string;
+  doors_at: string | null;
+  timezone: string;
+  venue: string;
+  address: string;
+  city: string;
+  state: string;
+  cover_url: string;
+  accent: string;
+  status: string;
+  featured: number;
+  sales_paused: number;
+  lineup: string | null;
+  created_at: string;
+  organizer_name?: string;
+  organizer_bio?: string;
+};
+
+type TierRow = {
+  id: string;
+  event_id: string;
+  name: string;
+  description: string;
+  price_cents: number;
+  quantity: number;
+  sold: number;
+  sort_order: number;
+};
+
+type OrderRow = {
+  id: string;
+  user_id: string | null;
+  event_id: string;
+  reference: string;
+  subtotal_cents: number;
+  fee_cents: number;
+  total_cents: number;
+  status: string;
+  buyer_name: string;
+  buyer_email: string;
+  created_at: string;
+};
+
+type TicketRow = {
+  id: string;
+  order_id: string;
+  event_id: string;
+  tier_id: string;
+  code: string;
+  attendee_name: string;
+  checked_in_at: string | null;
+  created_at: string;
+  tier_name?: string;
+  price_cents?: number;
+};
+
+type AttendeeRow = {
+  id: string;
+  name: string;
+  email: string;
+  tier_name: string;
+  price_cents: number;
+  code: string;
+  order_reference: string;
+  checked_in_at: string | null;
+  event_title?: string;
+};
+
+export type UserWithHash = User & { passwordHash: string; bio: string };
+
+const globalStore = globalThis as unknown as { __entryDb?: DatabaseSync };
+
+function getDb(): DatabaseSync {
+  if (!globalStore.__entryDb) {
+    const file = process.env.ENTRY_DB_PATH || path.join(process.cwd(), "data", "entry.db");
+    mkdirSync(path.dirname(file), { recursive: true });
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA foreign_keys = ON;");
+    db.exec("PRAGMA journal_mode = WAL;");
+    initSchema(db);
+    seedIfEmpty(db);
+    ensureAdmin(db);
+    globalStore.__entryDb = db;
+  }
+  return globalStore.__entryDb;
+}
+
+export { getDb };
+
+function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[];
+  if (!columns.some((item) => item.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+function ensureAdmin(db: DatabaseSync) {
+  const existing = db.prepare("SELECT id FROM users WHERE email = 'admin@entry.demo' COLLATE NOCASE").get() as unknown as
+    | { id: string }
+    | undefined;
+  if (!existing) {
+    db.prepare(
+      "INSERT INTO users (id, name, email, password_hash, bio, role, created_at) VALUES (?, ?, ?, ?, '', 'admin', ?)",
+    ).run("u_admin", "Entry Admin", "admin@entry.demo", hashPassword("admin123"), new Date().toISOString());
+  } else {
+    db.prepare("UPDATE users SET role = 'admin' WHERE id = ? AND role <> 'admin'").run(existing.id);
+  }
+  // Everyone who hosts an event gets organizer tools.
+  db.prepare(
+    "UPDATE users SET role = 'organizer' WHERE role = 'user' AND id IN (SELECT DISTINCT organizer_id FROM events)",
+  ).run();
+}
+
+function initSchema(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      password_hash TEXT NOT NULL,
+      bio TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT 'user',
+      org_name TEXT NOT NULL DEFAULT '',
+      contact_email TEXT NOT NULL DEFAULT '',
+      contact_phone TEXT NOT NULL DEFAULT '',
+      website TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS events (
+      id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      organizer_id TEXT NOT NULL REFERENCES users(id),
+      title TEXT NOT NULL,
+      category TEXT NOT NULL,
+      tagline TEXT NOT NULL,
+      description TEXT NOT NULL,
+      starts_at TEXT NOT NULL,
+      ends_at TEXT NOT NULL,
+      doors_at TEXT,
+      timezone TEXT NOT NULL DEFAULT 'America/New_York',
+      venue TEXT NOT NULL,
+      address TEXT NOT NULL,
+      city TEXT NOT NULL,
+      state TEXT NOT NULL,
+      cover_url TEXT NOT NULL,
+      accent TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'draft',
+      featured INTEGER NOT NULL DEFAULT 0,
+      sales_paused INTEGER NOT NULL DEFAULT 0,
+      lineup TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tiers (
+      id TEXT PRIMARY KEY,
+      event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      price_cents INTEGER NOT NULL,
+      quantity INTEGER NOT NULL,
+      sold INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS orders (
+      id TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      event_id TEXT NOT NULL REFERENCES events(id),
+      reference TEXT NOT NULL UNIQUE,
+      subtotal_cents INTEGER NOT NULL,
+      fee_cents INTEGER NOT NULL,
+      total_cents INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'paid',
+      buyer_name TEXT NOT NULL,
+      buyer_email TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tickets (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      event_id TEXT NOT NULL REFERENCES events(id),
+      tier_id TEXT NOT NULL REFERENCES tiers(id),
+      code TEXT NOT NULL UNIQUE,
+      attendee_name TEXT NOT NULL,
+      checked_in_at TEXT,
+      checked_in_by TEXT,
+      checkin_method TEXT,
+      checkin_device_id TEXT,
+      checkin_device_name TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS scanner_devices (
+      id TEXT PRIMARY KEY,
+      event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      organizer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      location TEXT NOT NULL DEFAULT '',
+      token TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL,
+      last_seen_at TEXT,
+      last_checkin_at TEXT,
+      revoked_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS blocks (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      value TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      created_by TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS block_hits (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      value TEXT NOT NULL,
+      path TEXT NOT NULL,
+      method TEXT NOT NULL,
+      ip TEXT NOT NULL DEFAULT '',
+      user_agent TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_tiers_event ON tiers(event_id);
+    CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id);
+    CREATE INDEX IF NOT EXISTS idx_orders_event ON orders(event_id);
+    CREATE INDEX IF NOT EXISTS idx_tickets_event ON tickets(event_id);
+    CREATE INDEX IF NOT EXISTS idx_tickets_order ON tickets(order_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_devices_event ON scanner_devices(event_id);
+    CREATE INDEX IF NOT EXISTS idx_devices_token ON scanner_devices(token);
+    CREATE INDEX IF NOT EXISTS idx_blocks_kind ON blocks(kind, value);
+    CREATE INDEX IF NOT EXISTS idx_block_hits_created ON block_hits(created_at);
+  `);
+
+  // Bring databases from earlier versions up to the current schema.
+  ensureColumn(db, "users", "role", "TEXT NOT NULL DEFAULT 'user'");
+  ensureColumn(db, "users", "org_name", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "users", "contact_email", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "users", "contact_phone", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "users", "website", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "events", "sales_paused", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "tickets", "checked_in_by", "TEXT");
+  ensureColumn(db, "tickets", "checkin_method", "TEXT");
+  ensureColumn(db, "tickets", "checkin_device_id", "TEXT");
+  ensureColumn(db, "tickets", "checkin_device_name", "TEXT");
+  db.prepare("UPDATE tickets SET checkin_method = 'seed' WHERE checked_in_at IS NOT NULL AND checkin_method IS NULL").run();
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Seed data                                                                 */
+/* -------------------------------------------------------------------------- */
+
+function hoursFromNow(days: number, hour: number, minute = 0): string {
+  const now = new Date();
+  return new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + days, hour + 5, minute),
+  ).toISOString();
+}
+
+function isoDaysAgo(days: number): string {
+  return new Date(Date.now() - days * 86_400_000).toISOString();
+}
+
+type SeedTier = {
+  name: string;
+  description: string;
+  priceCents: number;
+  quantity: number;
+  target: number;
+};
+
+type SeedEvent = {
+  id: string;
+  slug: string;
+  organizerId: string;
+  title: string;
+  category: string;
+  tagline: string;
+  description: string;
+  startsAt: string;
+  endsAt: string;
+  doorsAt: string | null;
+  venue: string;
+  address: string;
+  city: string;
+  state: string;
+  coverUrl: string;
+  accent: string;
+  status: "published" | "draft";
+  featured: boolean;
+  lineup: string[];
+  tiers: SeedTier[];
+  demoTickets?: { tierIndex: number; quantity: number }[];
+  past?: boolean;
+};
+
+const FIRST_NAMES = [
+  "Alicia", "Marcus", "Priya", "Jonah", "Elena", "Theo", "Nadia", "Caleb", "Imani", "Sofia",
+  "Darius", "Mei", "Oliver", "Rosa", "Kofi", "Hannah", "Julian", "Simone", "Levi", "Amara",
+  "Felix", "Noor", "Grayson", "Talia", "Emeka", "Clara", "Rafael", "Yuki", "Maren", "Desmond",
+];
+const LAST_NAMES = [
+  "Bennett", "Okafor", "Shah", "Lindqvist", "Reyes", "Martin", "Hassan", "Wright", "Cole", "Marino",
+  "Brooks", "Chen", "Nguyen", "Delgado", "Mensah", "Fischer", "Ortiz", "Laurent", "Abrams", "Nwosu",
+  "Hart", "Rahman", "Pike", "Gold", "Adeyemi", "Voss", "Silva", "Tanaka", "Holm", "Price",
+];
+
+function seedIfEmpty(db: DatabaseSync) {
+  const count = db.prepare("SELECT COUNT(*) AS count FROM events").get() as unknown as { count: number };
+  if (count.count > 0) return;
+
+  const nowIso = new Date().toISOString();
+  const demoHash = hashPassword("entry123");
+  const demoUser = db.prepare(
+    "INSERT INTO users (id, name, email, password_hash, bio, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  );
+
+  const users: [string, string, string, string, string][] = [
+    ["u_maya", "Maya Okafor", "maya@entry.demo", demoHash, "Independent curator and host of Sunday Service, The Gilded Room, and other good reasons to leave the house."],
+    ["u_northlight", "Northlight", "hello@northlight.example", demoHash, "A Brooklyn collective behind long nights in unlikely rooms."],
+    ["u_common", "Common Table", "hello@commontable.example", demoHash, "Suppers, conversations, and the occasional perfect tomato."],
+    ["u_fieldwork", "Fieldwork", "hello@fieldwork.example", demoHash, "A small team making a big annual day for people who make things."],
+    ["u_kitchen", "Kitchen Sink Cinema", "hello@kitchensink.example", demoHash, "Film lovers with a projector, a supper club, and strong opinions."],
+    ["u_morning", "Morning Club", "hello@morningclub.example", demoHash, "Runs, swims, and breakfasts before the city gets loud."],
+  ];
+  for (const [id, name, email, hash, bio] of users) {
+    demoUser.run(id, name, email, hash, bio, nowIso);
+  }
+
+  const organizerDetails: Record<string, { orgName: string; contactEmail: string; phone: string; website: string }> = {
+    u_maya: {
+      orgName: "Maya Okafor Presents",
+      contactEmail: "hello@mayaokafor.example",
+      phone: "+1 212 555 0142",
+      website: "https://mayaokafor.example",
+    },
+    u_northlight: { orgName: "Northlight", contactEmail: "hello@northlight.example", phone: "", website: "" },
+    u_common: { orgName: "Common Table", contactEmail: "hello@commontable.example", phone: "", website: "" },
+    u_fieldwork: { orgName: "Fieldwork", contactEmail: "hello@fieldwork.example", phone: "", website: "" },
+    u_kitchen: { orgName: "Kitchen Sink Cinema", contactEmail: "hello@kitchensink.example", phone: "", website: "" },
+    u_morning: { orgName: "Morning Club", contactEmail: "hello@morningclub.example", phone: "", website: "" },
+  };
+  const setOrganizer = db.prepare(
+    "UPDATE users SET role = 'organizer', org_name = ?, contact_email = ?, contact_phone = ?, website = ? WHERE id = ?",
+  );
+  for (const [id, details] of Object.entries(organizerDetails)) {
+    setOrganizer.run(details.orgName, details.contactEmail, details.phone, details.website, id);
+  }
+
+  const events: SeedEvent[] = [
+    {
+      id: "evt_afterglow",
+      slug: "afterglow",
+      organizerId: "u_northlight",
+      title: "Afterglow",
+      category: "Music",
+      tagline: "A winter warehouse session with three rooms of music and one very late sunrise.",
+      description:
+        "Afterglow is the party we wish existed in January: a former foundry, three rooms, and a lineup that moves from slow-burning soul to hard-edged house.\n\nSable opens the main room with a live set at 9, then hands over to Mira Sol for the long stretch. Downstairs, Peach Static keeps things loose and low while DJ Nocturne holds the courtyard until the last train.\n\nCome early, stay late. There is a cloakroom, a proper bar, and enough room to dance without apologising.",
+      startsAt: hoursFromNow(18, 20, 0),
+      endsAt: hoursFromNow(19, 3, 0),
+      doorsAt: hoursFromNow(18, 19, 30),
+      venue: "The Foundry",
+      address: "72 Wythe Ave",
+      city: "Brooklyn",
+      state: "NY",
+      coverUrl: "/images/afterglow.jpg",
+      accent: "#FF5A1F",
+      status: "published",
+      featured: true,
+      lineup: ["Sable — live", "Mira Sol", "Peach Static", "DJ Nocturne", "Three rooms, one courtyard"],
+      tiers: [
+        { name: "Early Bird", description: "Gone in a flash. General admission, first release.", priceCents: 3800, quantity: 150, target: 150 },
+        { name: "General Admission", description: "All three rooms, all night long.", priceCents: 5200, quantity: 500, target: 371 },
+        { name: "Backstage Pass", description: "GA plus backstage access, a signed poster, and a 1 AM bowl of noodles.", priceCents: 11000, quantity: 60, target: 44 },
+      ],
+      demoTickets: [{ tierIndex: 1, quantity: 1 }],
+    },
+    {
+      id: "evt_sunday",
+      slug: "sunday-service",
+      organizerId: "u_maya",
+      title: "Sunday Service",
+      category: "Music",
+      tagline: "Slow records, strong coffee, and nowhere to be until noon.",
+      description:
+        "Sunday Service is a standing invitation to do less. We take over Halcyon Records, turn the listening room up, and play records that deserve your full attention — gospel, dub, soft rock, and whatever Leila June pulled from the dollar bin that week.\n\nThe coffee is from Fern, the pastries are warm, and the big table is for sharing. Come alone, come with friends, come in whatever you slept in.\n\nDoors at 11. Records off at 3. No laptops, no rush.",
+      startsAt: hoursFromNow(6, 11, 0),
+      endsAt: hoursFromNow(6, 15, 0),
+      doorsAt: hoursFromNow(6, 10, 45),
+      venue: "Halcyon Records",
+      address: "128 Jefferson St",
+      city: "Brooklyn",
+      state: "NY",
+      coverUrl: "/images/sunday-service.jpg",
+      accent: "#8A9A3B",
+      status: "published",
+      featured: false,
+      lineup: ["All-vinyl sets from Leila June", "Listening room open all day", "Pour-over bar by Fern", "Pastries from Burrow"],
+      tiers: [
+        { name: "Day Pass", description: "Entry for one, all day. Coffee is on us before noon.", priceCents: 2200, quantity: 120, target: 84 },
+        { name: "Table for Four", description: "Reserve the big window table for four people. Includes a round of coffee.", priceCents: 7600, quantity: 15, target: 10 },
+      ],
+    },
+    {
+      id: "evt_deep-rest",
+      slug: "deep-rest",
+      organizerId: "u_maya",
+      title: "Deep Rest",
+      category: "Wellness",
+      tagline: "A guided sound bath and long exhale for the end of the year.",
+      description:
+        "Deep Rest is ninety minutes for your nervous system. We start with simple breathwork, then settle in for a lying-down sound bath with singing bowls, tuning forks, and Oisín Vale's low, steady voice.\n\nNo experience needed. Mats, blankets, and bolsters are provided — just bring warm socks and a willingness to do absolutely nothing.\n\nThe room holds 24 people, which is exactly the point.",
+      startsAt: hoursFromNow(9, 19, 0),
+      endsAt: hoursFromNow(9, 20, 45),
+      doorsAt: hoursFromNow(9, 18, 40),
+      venue: "The Still Room",
+      address: "45 Walker St",
+      city: "Manhattan",
+      state: "NY",
+      coverUrl: "/images/deep-rest.jpg",
+      accent: "#8B7BC7",
+      status: "published",
+      featured: false,
+      lineup: ["Sound bath by Oisín Vale", "Guided breathwork", "Mats and blankets provided", "Herbal tea after"],
+      tiers: [
+        { name: "Reset", description: "One mat, one blanket, 90 minutes of quiet.", priceCents: 4800, quantity: 24, target: 24 },
+      ],
+    },
+    {
+      id: "evt_gilded",
+      slug: "gilded-room",
+      organizerId: "u_maya",
+      title: "The Gilded Room",
+      category: "Arts & Culture",
+      tagline: "A late-night opening for old masters, new eyes, live cello, and a very good glass of something.",
+      description:
+        "Step past the velvet rope and into a different century. The Gilded Room pairs rarely shown Northern Renaissance panels with a live cello response from Ada Mbeki, played in the round at 7:30 and 9.\n\nCurator walks run at 7 and 8:30, or you can wander with a glass in hand. The exhibition stays open until 10, and the wine bar — poured by our friends at Grain & Glass — stays open a little longer.\n\nYour ticket includes the full exhibition, both cello sets, and a self-guided audio essay by critic Lena Hart.",
+      startsAt: hoursFromNow(12, 18, 30),
+      endsAt: hoursFromNow(12, 22, 0),
+      doorsAt: hoursFromNow(12, 18, 15),
+      venue: "The Flemish Rooms",
+      address: "526 W 26th St",
+      city: "Manhattan",
+      state: "NY",
+      coverUrl: "/images/gilded-room.jpg",
+      accent: "#D9A441",
+      status: "published",
+      featured: false,
+      lineup: ["Live cello by Ada Mbeki at 7:30 and 9", "Curator walkthroughs at 7 and 8:30", "Natural wine bar by Grain & Glass", "Audio essay by Lena Hart"],
+      tiers: [
+        { name: "General Admission", description: "Full exhibition, both cello sets, and the audio essay.", priceCents: 1800, quantity: 180, target: 112 },
+        { name: "Preview + Print", description: "Everything in GA, plus early entry at 6, a signed exhibition print, and a glass of wine.", priceCents: 4200, quantity: 50, target: 31 },
+      ],
+    },
+    {
+      id: "evt_first-light",
+      slug: "first-light-5k",
+      organizerId: "u_morning",
+      title: "First Light 5K",
+      category: "Wellness",
+      tagline: "A slow, social 5K along the water, with brunch waiting at the finish.",
+      description:
+        "This is not a race for your personal best. First Light is a 5K for people who like the idea of running more than the running itself. We meet at Pier 45 as the sky turns pink, warm up together, and set off in loose pace groups — from “I mostly walk” to “I do this on purpose.”\n\nEvery finisher gets a medal that doubles as a bottle opener, and the Run + Brunch ticket adds a proper sit-down breakfast at the finish line.\n\nBag drop opens at 6:30. Bring layers. We will handle the rest.",
+      startsAt: hoursFromNow(15, 7, 0),
+      endsAt: hoursFromNow(15, 9, 30),
+      doorsAt: hoursFromNow(15, 6, 30),
+      venue: "Pier 45",
+      address: "Hudson River Greenway at W 10th St",
+      city: "Manhattan",
+      state: "NY",
+      coverUrl: "/images/first-light.jpg",
+      accent: "#2F6FED",
+      status: "published",
+      featured: false,
+      lineup: ["Bag drop from 6:30", "Pace groups for every speed", "Bottle-opener medal", "Brunch at the finish"],
+      tiers: [
+        { name: "5K Entry", description: "Race entry, bag drop, and a finish-line medal.", priceCents: 2800, quantity: 250, target: 103 },
+        { name: "Run + Brunch", description: "5K entry plus a sit-down brunch at the finish.", priceCents: 5000, quantity: 80, target: 41 },
+      ],
+    },
+    {
+      id: "evt_grain",
+      slug: "grain-glass",
+      organizerId: "u_maya",
+      title: "Grain & Glass",
+      category: "Food & Drink",
+      tagline: "A loose, lively tasting for anyone who has ever wanted to know why their wine tastes like a peach.",
+      description:
+        "Forget the jargon. Grain & Glass is a relaxed, standing tasting built around six wines, poured blind, with plenty of bread and cheese to keep things honest.\n\nNell Hart — sommelier, teacher, and enemy of wine snobbery — walks us through what we are smelling and tasting without a single mention of “minerality.” You will leave knowing a little more and worrying a little less.\n\nThe Cellar Session is a smaller group tasting afterwards, with three bottles that never make it to the shelves.",
+      startsAt: hoursFromNow(25, 17, 0),
+      endsAt: hoursFromNow(25, 20, 0),
+      doorsAt: hoursFromNow(25, 16, 45),
+      venue: "Ridley & Co.",
+      address: "214 Franklin St",
+      city: "Brooklyn",
+      state: "NY",
+      coverUrl: "/images/grain-glass.jpg",
+      accent: "#8C2F39",
+      status: "published",
+      featured: false,
+      lineup: ["Six pours, poured blind", "Natural wine 101 with Nell Hart", "Bread and cheese from Burrow", "Bottles to take home"],
+      tiers: [
+        { name: "Tasting Flight", description: "Six blind pours, bread, cheese, and a seat at the long bar.", priceCents: 5500, quantity: 60, target: 38 },
+        { name: "Cellar Session", description: "The full tasting plus a 30-minute small-group session with three off-list bottles.", priceCents: 8500, quantity: 20, target: 14 },
+      ],
+    },
+    {
+      id: "evt_long-table",
+      slug: "the-long-table",
+      organizerId: "u_common",
+      title: "The Long Table",
+      category: "Food & Drink",
+      tagline: "One table. Five courses. A winter menu cooked inches from your seat.",
+      description:
+        "The Long Table seats 36 people along a single stretch of oak in the back room at Marrow. Chef Imani Cole cooks in front of you, plates are passed family-style, and by course three you will know the names of the people on either side.\n\nThe menu changes with what is good that week: dark leafy things, slow-cooked things, citrus, and a dessert that has been described as “unreasonably good.” A welcome vermouth is included, and wine is available by the glass.\n\nTell us about allergies when you book. We will take care of you.",
+      startsAt: hoursFromNow(32, 19, 0),
+      endsAt: hoursFromNow(32, 22, 30),
+      doorsAt: hoursFromNow(32, 18, 45),
+      venue: "Marrow",
+      address: "38 Orchard St",
+      city: "Manhattan",
+      state: "NY",
+      coverUrl: "/images/long-table.jpg",
+      accent: "#B4442F",
+      status: "published",
+      featured: false,
+      lineup: ["Chef Imani Cole", "Five courses, family style", "Welcome vermouth", "Wine by the glass"],
+      tiers: [
+        { name: "Seat at the Table", description: "Five courses, welcome vermouth, and very good company.", priceCents: 9500, quantity: 36, target: 29 },
+        { name: "Chef's Counter", description: "The best two seats in the room, right at the pass, with an extra course.", priceCents: 14500, quantity: 8, target: 5 },
+      ],
+      demoTickets: [{ tierIndex: 0, quantity: 2 }],
+    },
+    {
+      id: "evt_field-notes",
+      slug: "field-notes",
+      organizerId: "u_fieldwork",
+      title: "Field Notes",
+      category: "Talks",
+      tagline: "A one-day conference on making useful, beautiful things — and keeping your soul intact.",
+      description:
+        "Field Notes is a different kind of work conference: one stage, six talks, no panel filler, and a long lunch that is actually long. It is for designers, writers, builders, and anyone who makes things for a living and sometimes wonders why.\n\nTobias Wren gives the morning keynote on craft in a hurry. Mina Park talks about money without flinching. The afternoon is yours: choose a hands-on workshop or pull up a chair for open studio hours.\n\nBreakfast, lunch, and closing drinks are included. Bring a notebook.",
+      startsAt: hoursFromNow(45, 9, 30),
+      endsAt: hoursFromNow(45, 17, 30),
+      doorsAt: hoursFromNow(45, 9, 0),
+      venue: "The Invisible Dog",
+      address: "51 Bergen St",
+      city: "Brooklyn",
+      state: "NY",
+      coverUrl: "/images/field-notes.jpg",
+      accent: "#3D6B5C",
+      status: "published",
+      featured: false,
+      lineup: ["Tobias Wren — keynote", "Mina Park on money and making", "Afternoon workshops", "Closing drinks on the roof"],
+      tiers: [
+        { name: "Standard", description: "All talks, breakfast, lunch, and closing drinks.", priceCents: 8500, quantity: 300, target: 186 },
+        { name: "Student", description: "Same full day, for students with a valid ID.", priceCents: 3500, quantity: 60, target: 38 },
+        { name: "Workshop Pass", description: "Standard plus a hands-on afternoon workshop (materials included).", priceCents: 16000, quantity: 80, target: 52 },
+      ],
+      demoTickets: [
+        { tierIndex: 0, quantity: 1 },
+        { tierIndex: 2, quantity: 1 },
+      ],
+    },
+    {
+      id: "evt_celluloid",
+      slug: "celluloid-city",
+      organizerId: "u_kitchen",
+      title: "Celluloid City",
+      category: "Film",
+      tagline: "An evening of 35mm city symphonies, followed by supper and a proper argument about the ending.",
+      description:
+        "Before cinema had a script, it had a city. Celluloid City gathers four rarely screened 35mm shorts from the 1920s and 30s — street markets, elevated trains, rain on pavement — and projects them the way they were meant to be seen.\n\nProgrammer Sal Ortiz introduces the films and stays for a Q&A afterwards. Then we move to the lobby for supper from the Kitchen Sink kitchen and a debate that will probably outlast the coffee.\n\nEvery ticket is a good seat. Bring a friend who talks back.",
+      startsAt: hoursFromNow(54, 19, 30),
+      endsAt: hoursFromNow(54, 23, 0),
+      doorsAt: hoursFromNow(54, 19, 0),
+      venue: "The Kingsland",
+      address: "31-10 34th Ave",
+      city: "Queens",
+      state: "NY",
+      coverUrl: "/images/celluloid.jpg",
+      accent: "#E0A458",
+      status: "published",
+      featured: false,
+      lineup: ["Four 35mm shorts", "Introduction and Q&A with Sal Ortiz", "Live piano accompaniment", "Supper in the lobby"],
+      tiers: [
+        { name: "Screening", description: "All four films, live piano, and the Q&A.", priceCents: 1600, quantity: 140, target: 67 },
+        { name: "Screening + Supper", description: "The full screening plus supper and a reserved seat at the table.", priceCents: 3900, quantity: 30, target: 12 },
+      ],
+    },
+    {
+      id: "evt_paper-cuts",
+      slug: "paper-cuts",
+      organizerId: "u_maya",
+      title: "Paper Cuts",
+      category: "Arts & Culture",
+      tagline: "A zine fair for the photocopier faithful.",
+      description:
+        "Forty tables of zines, comics, prints, and strange little books made by hand. Paper Cuts is our annual love letter to staples, toner, and people who make things after work.\n\nEarly entry gets you first pick and a tote bag. The fair ran from noon to six in the Pioneer Works main hall, with a risograph station and a very busy coffee cart.",
+      startsAt: hoursFromNow(-24, 12, 0),
+      endsAt: hoursFromNow(-24, 18, 0),
+      doorsAt: hoursFromNow(-24, 11, 45),
+      venue: "Pioneer Works",
+      address: "159 Pioneer St",
+      city: "Brooklyn",
+      state: "NY",
+      coverUrl: "/images/paper-cuts.jpg",
+      accent: "#E0522F",
+      status: "published",
+      featured: false,
+      past: true,
+      lineup: ["40 independent tables", "Risograph station", "Early entry at 11", "Tote bags for the first 50"],
+      tiers: [
+        { name: "Day Pass", description: "General admission from noon.", priceCents: 1200, quantity: 200, target: 86 },
+        { name: "Early Entry", description: "First pick from 11, plus a tote bag.", priceCents: 2000, quantity: 40, target: 22 },
+      ],
+    },
+  ];
+
+  const insertEvent = db.prepare(`
+    INSERT INTO events
+      (id, slug, organizer_id, title, category, tagline, description, starts_at, ends_at, doors_at, timezone,
+       venue, address, city, state, cover_url, accent, status, featured, lineup, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'America/New_York', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertTier = db.prepare(`
+    INSERT INTO tiers (id, event_id, name, description, price_cents, quantity, sold, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+  `);
+  const insertOrder = db.prepare(`
+    INSERT INTO orders
+      (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, buyer_name, buyer_email, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?, ?)
+  `);
+  const insertTicket = db.prepare(`
+    INSERT INTO tickets (id, order_id, event_id, tier_id, code, attendee_name, checked_in_at, checkin_method, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const updateTierSold = db.prepare("UPDATE tiers SET sold = ? WHERE id = ?");
+
+  let rngState = 20261216;
+  const rnd = () => {
+    rngState = (rngState * 1664525 + 1013904223) % 4294967296;
+    return rngState / 4294967296;
+  };
+
+  db.exec("BEGIN");
+  try {
+    for (const event of events) {
+      const createdAt = isoDaysAgo(event.past ? 45 : 22 + Math.floor(rnd() * 12));
+      insertEvent.run(
+        event.id, event.slug, event.organizerId, event.title, event.category, event.tagline,
+        event.description, event.startsAt, event.endsAt, event.doorsAt, event.venue, event.address,
+        event.city, event.state, event.coverUrl, event.accent, event.status, event.featured ? 1 : 0,
+        JSON.stringify(event.lineup), createdAt,
+      );
+
+      const tierIds = event.tiers.map((_, index) => `${event.id}_tier_${index + 1}`);
+      event.tiers.forEach((tier, index) => {
+        insertTier.run(tierIds[index], event.id, tier.name, tier.description, tier.priceCents, tier.quantity, index);
+      });
+
+      const remainingTargets = event.tiers.map((tier) => tier.target);
+
+      const addSeedOrder = (options: {
+        userId: string | null;
+        buyerName: string;
+        buyerEmail: string;
+        selections: { tierIndex: number; quantity: number }[];
+        createdAt: string;
+      }) => {
+        const orderId = newId("ord");
+        let subtotal = 0;
+        let count = 0;
+        for (const selection of options.selections) {
+          subtotal += event.tiers[selection.tierIndex].priceCents * selection.quantity;
+          count += selection.quantity;
+        }
+        const fee = feeFor(subtotal);
+        insertOrder.run(
+          orderId, options.userId, event.id, newOrderReference(), subtotal, fee, subtotal + fee,
+          options.buyerName, options.buyerEmail, options.createdAt,
+        );
+        let cursor = 0;
+        for (const selection of options.selections) {
+          for (let i = 0; i < selection.quantity; i += 1) {
+            let checkedInAt: string | null = null;
+            if (event.past && (cursor % 8 !== 0)) {
+              checkedInAt = new Date(
+                new Date(event.startsAt).getTime() + (cursor * 97_000) % (3 * 3_600_000),
+              ).toISOString();
+            }
+            insertTicket.run(
+              newId("tkt"), orderId, event.id, tierIds[selection.tierIndex], newTicketCode(),
+              options.buyerName, checkedInAt, checkedInAt ? "seed" : null, options.createdAt,
+            );
+            cursor += 1;
+          }
+        }
+      };
+
+      // Demo attendee tickets purchased through the wallet.
+      if (event.demoTickets?.length) {
+        for (const item of event.demoTickets) {
+          remainingTargets[item.tierIndex] -= item.quantity;
+        }
+        addSeedOrder({
+          userId: "u_maya",
+          buyerName: "Maya Okafor",
+          buyerEmail: "maya@entry.demo",
+          selections: event.demoTickets,
+          createdAt: isoDaysAgo(9),
+        });
+      }
+
+      // Fill the rest of each tier with realistic orders.
+      event.tiers.forEach((tier, tierIndex) => {
+        let left = remainingTargets[tierIndex];
+        let orderNumber = 0;
+        while (left > 0) {
+          const quantity = Math.min(left, orderNumber % 5 === 0 ? 2 : 1);
+          const first = FIRST_NAMES[Math.floor(rnd() * FIRST_NAMES.length)];
+          const last = LAST_NAMES[Math.floor(rnd() * LAST_NAMES.length)];
+          const buyerName = `${first} ${last}`;
+          const buyerEmail = `${first}.${last}${tierIndex}${orderNumber}@example.com`.toLowerCase();
+          const daysBack = event.past ? 36 + rnd() * 8 : 1 + rnd() * 19;
+          addSeedOrder({
+            userId: null,
+            buyerName,
+            buyerEmail,
+            selections: [{ tierIndex, quantity }],
+            createdAt: isoDaysAgo(daysBack),
+          });
+          left -= quantity;
+          orderNumber += 1;
+        }
+      });
+
+      // Ensure the sold counter matches the generated tickets after seeding.
+      event.tiers.forEach((tier, index) => {
+        updateTierSold.run(tier.target, tierIds[index]);
+      });
+    }
+
+    const insertDevice = db.prepare(`
+      INSERT INTO scanner_devices
+        (id, event_id, organizer_id, name, location, token, status, created_at, last_seen_at, last_checkin_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL)
+    `);
+    insertDevice.run(
+      "dev_gilded_main", "evt_gilded", "u_maya", "Main door", "Front entrance · 72 Wythe Ave", newScannerToken(),
+      isoDaysAgo(8), isoDaysAgo(0.1),
+    );
+    insertDevice.run(
+      "dev_gilded_courtyard", "evt_gilded", "u_maya", "Courtyard gate", "Rear courtyard", newScannerToken(),
+      isoDaysAgo(8), null,
+    );
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Mapping helpers                                                           */
+/* -------------------------------------------------------------------------- */
+
+function mapTiers(rows: TierRow[]): TicketTier[] {
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    priceCents: row.price_cents,
+    quantity: row.quantity,
+    sold: row.sold,
+    remaining: Math.max(0, row.quantity - row.sold),
+    sortOrder: row.sort_order,
+  }));
+}
+
+function groupTiers(rows: TierRow[]): Map<string, TicketTier[]> {
+  const map = new Map<string, TicketTier[]>();
+  for (const row of rows) {
+    const list = map.get(row.event_id) ?? [];
+    list.push(...mapTiers([row]));
+    map.set(row.event_id, list);
+  }
+  return map;
+}
+
+function mapSummary(row: EventRow, tiers: TicketTier[]): EventSummary {
+  const capacity = tiers.reduce((sum, tier) => sum + tier.quantity, 0);
+  const sold = tiers.reduce((sum, tier) => sum + tier.sold, 0);
+  const remaining = tiers.reduce((sum, tier) => sum + tier.remaining, 0);
+  const minPriceCents = tiers.length ? Math.min(...tiers.map((tier) => tier.priceCents)) : 0;
+  return {
+    id: row.id,
+    slug: row.slug,
+    title: row.title,
+    category: row.category,
+    tagline: row.tagline,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
+    timezone: row.timezone,
+    venue: row.venue,
+    address: row.address,
+    city: row.city,
+    state: row.state,
+    coverUrl: row.cover_url,
+    accent: row.accent,
+    status: row.status,
+    featured: Boolean(row.featured),
+    organizerName: row.organizer_name ?? "",
+    minPriceCents,
+    capacity,
+    sold,
+    remaining,
+    soldOut: remaining <= 0,
+  };
+}
+
+function mapDetail(row: EventRow, tiers: TicketTier[]): EventDetail {
+  let lineup: string[] = [];
+  try {
+    const parsed = JSON.parse(row.lineup ?? "[]");
+    if (Array.isArray(parsed)) lineup = parsed.filter((item): item is string => typeof item === "string");
+  } catch {
+    lineup = [];
+  }
+  const now = Date.now();
+  return {
+    ...mapSummary(row, tiers),
+    description: row.description,
+    address: row.address,
+    doorsAt: row.doors_at,
+    lineup,
+    organizerId: row.organizer_id,
+    organizerBio: row.organizer_bio ?? "",
+    salesPaused: Boolean(row.sales_paused),
+    tiers,
+    isPast: new Date(row.ends_at).getTime() < now,
+    ended: new Date(row.ends_at).getTime() < now,
+  };
+}
+
+function mapAttendee(row: AttendeeRow): Attendee {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    tierName: row.tier_name,
+    priceCents: row.price_cents,
+    code: row.code,
+    orderReference: row.order_reference,
+    checkedInAt: row.checked_in_at,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Users & sessions                                                          */
+/* -------------------------------------------------------------------------- */
+
+export function findUserByEmail(email: string): UserWithHash | null {
+  const db = getDb();
+  const row = db.prepare("SELECT id, name, email, password_hash, bio, role FROM users WHERE email = ? COLLATE NOCASE").get(email.trim()) as unknown as
+    | { id: string; name: string; email: string; password_hash: string; bio: string; role: string }
+    | undefined;
+  if (!row) return null;
+  return {
+    id: row.id, name: row.name, email: row.email, role: row.role as User["role"],
+    passwordHash: row.password_hash, bio: row.bio,
+  };
+}
+
+export function findUserById(id: string): User | null {
+  const db = getDb();
+  const row = db.prepare("SELECT id, name, email, role FROM users WHERE id = ?").get(id) as unknown as User | undefined;
+  return row ? { id: row.id, name: row.name, email: row.email, role: row.role } : null;
+}
+
+export function createUser(name: string, email: string, passwordHash: string): User {
+  const db = getDb();
+  const id = newId("usr");
+  db.prepare("INSERT INTO users (id, name, email, password_hash, bio, role, created_at) VALUES (?, ?, ?, ?, '', 'user', ?)").run(
+    id, name.trim(), email.trim().toLowerCase(), passwordHash, new Date().toISOString(),
+  );
+  return { id, name: name.trim(), email: email.trim().toLowerCase(), role: "user" };
+}
+
+export function createSession(userId: string): string {
+  const db = getDb();
+  const token = randomBytes(32).toString("hex");
+  const now = new Date();
+  const expires = new Date(now.getTime() + 30 * 86_400_000);
+  db.prepare("INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)").run(
+    token, userId, expires.toISOString(), now.toISOString(),
+  );
+  return token;
+}
+
+export function getUserBySessionToken(token: string): User | null {
+  if (!token) return null;
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT u.id, u.name, u.email, u.role
+    FROM sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token = ? AND s.expires_at > ?
+      AND NOT EXISTS (
+        SELECT 1 FROM blocks b
+        WHERE (b.kind = 'user' AND b.value = u.id)
+           OR (b.kind = 'email' AND lower(b.value) = lower(u.email))
+      )
+  `).get(token, new Date().toISOString()) as unknown as User | undefined;
+  return row ? { id: row.id, name: row.name, email: row.email, role: row.role } : null;
+}
+
+export function deleteSession(token: string) {
+  if (!token) return;
+  getDb().prepare("DELETE FROM sessions WHERE token = ?").run(token);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Public event queries                                                      */
+/* -------------------------------------------------------------------------- */
+
+export function getPublicEventSummaries(): EventSummary[] {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT e.*, COALESCE(NULLIF(u.org_name, ''), u.name) AS organizer_name
+    FROM events e JOIN users u ON u.id = e.organizer_id
+    WHERE e.status = 'published'
+    ORDER BY e.starts_at ASC
+  `).all() as unknown as EventRow[];
+  const tierRows = db.prepare("SELECT * FROM tiers ORDER BY sort_order ASC, rowid ASC").all() as unknown as TierRow[];
+  const tierMap = groupTiers(tierRows);
+  const now = Date.now();
+  return rows
+    .filter((row) => new Date(row.ends_at).getTime() > now)
+    .map((row) => mapSummary(row, tierMap.get(row.id) ?? []));
+}
+
+export function getEventDetailBySlug(slug: string): EventDetail | null {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT e.*, COALESCE(NULLIF(u.org_name, ''), u.name) AS organizer_name, u.bio AS organizer_bio
+    FROM events e JOIN users u ON u.id = e.organizer_id
+    WHERE e.slug = ? AND e.status = 'published'
+  `).get(slug) as unknown as EventRow | undefined;
+  if (!row) return null;
+  const tiers = db.prepare("SELECT * FROM tiers WHERE event_id = ? ORDER BY sort_order ASC, rowid ASC").all(row.id) as unknown as TierRow[];
+  return mapDetail(row, mapTiers(tiers));
+}
+
+export function getOwnedEvent(id: string, organizerId: string): EventDetail | null {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT e.*, COALESCE(NULLIF(u.org_name, ''), u.name) AS organizer_name, u.bio AS organizer_bio
+    FROM events e JOIN users u ON u.id = e.organizer_id
+    WHERE e.id = ? AND e.organizer_id = ?
+  `).get(id, organizerId) as unknown as EventRow | undefined;
+  if (!row) return null;
+  const tiers = db.prepare("SELECT * FROM tiers WHERE event_id = ? ORDER BY sort_order ASC, rowid ASC").all(row.id) as unknown as TierRow[];
+  return mapDetail(row, mapTiers(tiers));
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Organizer queries & mutations                                             */
+/* -------------------------------------------------------------------------- */
+
+export function getOrganizerEvents(organizerId: string): OrganizerEvent[] {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT e.*, COALESCE(NULLIF(u.org_name, ''), u.name) AS organizer_name
+    FROM events e JOIN users u ON u.id = e.organizer_id
+    WHERE e.organizer_id = ?
+  `).all(organizerId) as unknown as EventRow[];
+  const tierRows = db.prepare(`
+    SELECT t.* FROM tiers t JOIN events e ON e.id = t.event_id
+    WHERE e.organizer_id = ? ORDER BY t.sort_order ASC, t.rowid ASC
+  `).all(organizerId) as unknown as TierRow[];
+  const tierMap = groupTiers(tierRows);
+  const checkinRows = db.prepare(`
+    SELECT t.event_id, COUNT(*) AS count
+    FROM tickets t JOIN events e ON e.id = t.event_id
+    WHERE e.organizer_id = ? AND t.checked_in_at IS NOT NULL
+    GROUP BY t.event_id
+  `).all(organizerId) as unknown as { event_id: string; count: number }[];
+  const checkinMap = new Map(checkinRows.map((row) => [row.event_id, row.count]));
+  const now = Date.now();
+
+  return rows
+    .map((row) => {
+      const tiers = tierMap.get(row.id) ?? [];
+      const summary = mapSummary(row, tiers);
+      return {
+        ...summary,
+        grossCents: tiers.reduce((sum, tier) => sum + tier.priceCents * tier.sold, 0),
+        checkedIn: checkinMap.get(row.id) ?? 0,
+        isPast: new Date(row.ends_at).getTime() < now,
+      };
+    })
+    .sort((a, b) => {
+      if (a.isPast !== b.isPast) return a.isPast ? 1 : -1;
+      const diff = new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime();
+      return a.isPast ? -diff : diff;
+    });
+}
+
+export function getAttendees(eventId: string): Attendee[] {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT t.id, t.attendee_name AS name, o.buyer_email AS email, tr.name AS tier_name, tr.price_cents,
+           t.code, o.reference AS order_reference, t.checked_in_at
+    FROM tickets t
+    JOIN tiers tr ON tr.id = t.tier_id
+    JOIN orders o ON o.id = t.order_id
+    WHERE t.event_id = ?
+    ORDER BY (t.checked_in_at IS NOT NULL) ASC, t.rowid DESC
+  `).all(eventId) as unknown as AttendeeRow[];
+  return rows.map(mapAttendee);
+}
+
+export function createEvent(organizerId: string, input: EventInput): { id: string; slug: string } {
+  const db = getDb();
+  const id = newId("evt");
+  const base = slugify(input.title) || "event";
+  const slug = `${base}-${randomBytes(2).toString("hex")}`;
+  const now = new Date().toISOString();
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(`
+      INSERT INTO events
+        (id, slug, organizer_id, title, category, tagline, description, starts_at, ends_at, doors_at, timezone,
+         venue, address, city, state, cover_url, accent, status, featured, lineup, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+    `).run(
+      id, slug, organizerId, input.title, input.category, input.tagline, input.description,
+      input.startsAt, input.endsAt, input.doorsAt ?? null, input.timezone ?? "America/New_York",
+      input.venue, input.address, input.city, input.state, input.coverUrl, input.accent,
+      input.status, JSON.stringify(input.lineup), now,
+    );
+    const insertTier = db.prepare(`
+      INSERT INTO tiers (id, event_id, name, description, price_cents, quantity, sold, sort_order)
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+    `);
+    input.tiers.forEach((tier, index) => {
+      insertTier.run(newId("tier"), id, tier.name, tier.description, tier.priceCents, tier.quantity, index);
+    });
+    db.prepare("UPDATE users SET role = 'organizer' WHERE id = ? AND role = 'user'").run(organizerId);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  return { id, slug };
+}
+
+export function updateEvent(eventId: string, organizerId: string, input: EventInput): { id: string; slug: string } {
+  const db = getDb();
+  const event = db.prepare("SELECT id, slug FROM events WHERE id = ? AND organizer_id = ?").get(eventId, organizerId) as unknown as
+    | { id: string; slug: string }
+    | undefined;
+  if (!event) throw new AppError("Event not found.", 404);
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(`
+      UPDATE events SET
+        title = ?, category = ?, tagline = ?, description = ?, starts_at = ?, ends_at = ?, doors_at = ?,
+        timezone = ?, venue = ?, address = ?, city = ?, state = ?, cover_url = ?, accent = ?, status = ?, lineup = ?
+      WHERE id = ? AND organizer_id = ?
+    `).run(
+      input.title, input.category, input.tagline, input.description, input.startsAt, input.endsAt,
+      input.doorsAt ?? null, input.timezone ?? "America/New_York", input.venue, input.address, input.city,
+      input.state, input.coverUrl, input.accent, input.status, JSON.stringify(input.lineup),
+      eventId, organizerId,
+    );
+
+    const existing = db.prepare("SELECT * FROM tiers WHERE event_id = ? ORDER BY sort_order ASC, rowid ASC").all(eventId) as unknown as TierRow[];
+    const existingById = new Map(existing.map((row) => [row.id, row]));
+    const keptIds = new Set<string>();
+
+    input.tiers.forEach((tier, index) => {
+      const match = tier.id ? existingById.get(tier.id) : undefined;
+      if (match) {
+        if (tier.quantity < match.sold) {
+          throw new AppError(
+            `“${match.name}” already has ${match.sold} tickets sold. Capacity cannot be lower than that.`,
+            409,
+          );
+        }
+        db.prepare(`
+          UPDATE tiers SET name = ?, description = ?, price_cents = ?, quantity = ?, sort_order = ?
+          WHERE id = ? AND event_id = ?
+        `).run(tier.name, tier.description, tier.priceCents, tier.quantity, index, match.id, eventId);
+        keptIds.add(match.id);
+      } else {
+        const newTierId = newId("tier");
+        db.prepare(`
+          INSERT INTO tiers (id, event_id, name, description, price_cents, quantity, sold, sort_order)
+          VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+        `).run(newTierId, eventId, tier.name, tier.description, tier.priceCents, tier.quantity, index);
+        keptIds.add(newTierId);
+      }
+    });
+
+    for (const row of existing) {
+      if (keptIds.has(row.id)) continue;
+      if (row.sold > 0) {
+        throw new AppError(
+          `“${row.name}” already has ${row.sold} tickets sold. Keep the ticket type and reduce its capacity instead.`,
+          409,
+        );
+      }
+      db.prepare("DELETE FROM tiers WHERE id = ? AND event_id = ?").run(row.id, eventId);
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  return { id: event.id, slug: event.slug };
+}
+
+export function updateEventStatus(
+  eventId: string,
+  organizerId: string,
+  status: "draft" | "published",
+): { id: string; slug: string } {
+  const db = getDb();
+  const event = db.prepare("SELECT id, slug FROM events WHERE id = ? AND organizer_id = ?").get(eventId, organizerId) as unknown as
+    | { id: string; slug: string }
+    | undefined;
+  if (!event) throw new AppError("Event not found.", 404);
+  if (status === "published") {
+    const count = db.prepare("SELECT COUNT(*) AS count FROM tiers WHERE event_id = ?").get(eventId) as unknown as { count: number };
+    if (count.count < 1) throw new AppError("Add at least one ticket type before publishing.", 409);
+  }
+  db.prepare("UPDATE events SET status = ? WHERE id = ? AND organizer_id = ?").run(status, eventId, organizerId);
+  return event;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Orders, tickets, check-in                                                 */
+/* -------------------------------------------------------------------------- */
+
+export function createOrder(
+  userId: string,
+  buyerName: string,
+  buyerEmail: string,
+  eventId: string,
+  items: CheckoutItem[],
+): OrderConfirmation {
+  const db = getDb();
+  const event = db.prepare("SELECT id, title, status, sales_paused, ends_at FROM events WHERE id = ?").get(eventId) as unknown as
+    | { id: string; title: string; status: string; sales_paused: number; ends_at: string }
+    | undefined;
+  if (!event || event.status !== "published") throw new AppError("This event is not available.", 404);
+  if (new Date(event.ends_at).getTime() <= Date.now()) {
+    throw new AppError("Ticket sales for this event have closed.", 409);
+  }
+  if (event.sales_paused) {
+    throw new AppError("Ticket sales are paused by the organizer.", 409);
+  }
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const resolvedItems: { tier: TierRow; quantity: number }[] = [];
+    let subtotal = 0;
+    let totalQuantity = 0;
+
+    for (const item of items) {
+      const tier = db.prepare("SELECT * FROM tiers WHERE id = ? AND event_id = ?").get(item.tierId, eventId) as unknown as
+        | TierRow
+        | undefined;
+      if (!tier) throw new AppError("One of the selected ticket types no longer exists.", 409);
+      const remaining = Math.max(0, tier.quantity - tier.sold);
+      if (item.quantity > remaining) {
+        throw new AppError(
+          remaining === 0
+            ? `${tier.name} is sold out.`
+            : `Only ${remaining} ${tier.name} ticket${remaining === 1 ? "" : "s"} left.`,
+          409,
+        );
+      }
+      totalQuantity += item.quantity;
+      if (totalQuantity > MAX_TICKETS_PER_ORDER) {
+        throw new AppError(`You can order up to ${MAX_TICKETS_PER_ORDER} tickets at a time.`, 409);
+      }
+      subtotal += tier.price_cents * item.quantity;
+      resolvedItems.push({ tier, quantity: item.quantity });
+    }
+
+    const feeCents = feeFor(subtotal);
+    const totalCents = subtotal + feeCents;
+    const orderId = newId("ord");
+    const reference = newOrderReference();
+    const createdAt = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO orders
+        (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, buyer_name, buyer_email, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?, ?)
+    `).run(orderId, userId, eventId, reference, subtotal, feeCents, totalCents, buyerName, buyerEmail, createdAt);
+
+    const insertTicket = db.prepare(`
+      INSERT INTO tickets (id, order_id, event_id, tier_id, code, attendee_name, checked_in_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+    `);
+    const tickets: OrderConfirmation["tickets"] = [];
+    for (const { tier, quantity } of resolvedItems) {
+      for (let i = 0; i < quantity; i += 1) {
+        const ticketId = newId("tkt");
+        const code = newTicketCode();
+        insertTicket.run(ticketId, orderId, eventId, tier.id, code, buyerName, createdAt);
+        tickets.push({ id: ticketId, code, attendeeName: buyerName, tierName: tier.name, checkedInAt: null });
+      }
+      db.prepare("UPDATE tiers SET sold = sold + ? WHERE id = ?").run(quantity, tier.id);
+    }
+
+    db.exec("COMMIT");
+    return { orderId, reference, subtotalCents: subtotal, feeCents, totalCents, tickets };
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // Transaction was already rolled back.
+    }
+    throw error;
+  }
+}
+
+export function getWalletOrders(userId: string): WalletOrder[] {
+  const db = getDb();
+  const orders = db.prepare("SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC").all(userId) as unknown as OrderRow[];
+  if (orders.length === 0) return [];
+  const tickets = db.prepare(`
+    SELECT t.*, tr.name AS tier_name, tr.price_cents
+    FROM tickets t
+    JOIN tiers tr ON tr.id = t.tier_id
+    JOIN orders o ON o.id = t.order_id
+    WHERE o.user_id = ?
+    ORDER BY t.rowid ASC
+  `).all(userId) as unknown as TicketRow[];
+
+  const eventRows = db.prepare(`
+    SELECT e.*, COALESCE(NULLIF(u.org_name, ''), u.name) AS organizer_name FROM events e JOIN users u ON u.id = e.organizer_id
+  `).all() as unknown as EventRow[];
+  const tierRows = db.prepare("SELECT * FROM tiers ORDER BY sort_order ASC, rowid ASC").all() as unknown as TierRow[];
+  const tierMap = groupTiers(tierRows);
+  const eventMap = new Map(eventRows.map((row) => [row.id, mapSummary(row, tierMap.get(row.id) ?? [])]));
+
+  const ticketsByOrder = new Map<string, WalletOrder["tickets"]>();
+  for (const ticket of tickets) {
+    const list = ticketsByOrder.get(ticket.order_id) ?? [];
+    list.push({
+      id: ticket.id,
+      code: ticket.code,
+      attendeeName: ticket.attendee_name,
+      tierName: ticket.tier_name ?? "Ticket",
+      checkedInAt: ticket.checked_in_at,
+      priceCents: ticket.price_cents ?? 0,
+    });
+    ticketsByOrder.set(ticket.order_id, list);
+  }
+
+  const result: WalletOrder[] = [];
+  for (const order of orders) {
+    const event = eventMap.get(order.event_id);
+    if (!event) continue;
+    result.push({
+      id: order.id,
+      reference: order.reference,
+      createdAt: order.created_at,
+      totalCents: order.total_cents,
+      event,
+      tickets: ticketsByOrder.get(order.id) ?? [],
+    });
+  }
+  return result;
+}
+
+export function getTicketForCalendar(ticketId: string, userId: string): { ticket: WalletTicket; event: EventSummary } | null {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT t.*, tr.name AS tier_name, tr.price_cents
+    FROM tickets t
+    JOIN orders o ON o.id = t.order_id
+    JOIN tiers tr ON tr.id = t.tier_id
+    WHERE t.id = ? AND o.user_id = ?
+  `).get(ticketId, userId) as unknown as TicketRow | undefined;
+  if (!row) return null;
+  for (const order of getWalletOrders(userId)) {
+    if (order.event.id !== row.event_id) continue;
+    const ticket = order.tickets.find((item) => item.id === ticketId);
+    if (ticket) return { ticket, event: order.event };
+  }
+  return null;
+}
+
+export function setEventSalesPaused(
+  eventId: string,
+  organizerId: string,
+  paused: boolean,
+): { id: string; salesPaused: boolean } {
+  const db = getDb();
+  const event = db.prepare("SELECT id FROM events WHERE id = ? AND organizer_id = ?").get(eventId, organizerId) as unknown as
+    | { id: string }
+    | undefined;
+  if (!event) throw new AppError("Event not found.", 404);
+  db.prepare("UPDATE events SET sales_paused = ? WHERE id = ? AND organizer_id = ?").run(paused ? 1 : 0, eventId, organizerId);
+  return { id: event.id, salesPaused: paused };
+}
+
+export function checkInTicket(
+  code: string,
+  eventId: string,
+  organizerId: string,
+  meta?: {
+    method?: "list" | "manual" | "camera" | "device";
+    operatorId?: string | null;
+    deviceId?: string | null;
+    deviceName?: string | null;
+  },
+): CheckInResult {
+  const db = getDb();
+  const event = db.prepare("SELECT id FROM events WHERE id = ? AND organizer_id = ?").get(eventId, organizerId);
+  if (!event) return { status: "invalid", message: "Event not found." };
+
+  const normalized = code.trim().toUpperCase().replace(/^ENTRY:/, "").replace(/\s+/g, "");
+  if (!normalized) return { status: "invalid", message: "Enter a ticket code." };
+
+  const row = db.prepare(`
+    SELECT t.id, t.attendee_name AS name, o.buyer_email AS email, tr.name AS tier_name, tr.price_cents,
+           t.code, o.reference AS order_reference, t.checked_in_at, e.title AS event_title
+    FROM tickets t
+    JOIN tiers tr ON tr.id = t.tier_id
+    JOIN orders o ON o.id = t.order_id
+    JOIN events e ON e.id = t.event_id
+    WHERE t.event_id = ? AND t.code = ?
+  `).get(eventId, normalized) as unknown as AttendeeRow | undefined;
+
+  if (!row) {
+    return { status: "invalid", message: "No matching ticket for this event. Check the code and try again." };
+  }
+  const ticket = { ...mapAttendee(row), eventTitle: row.event_title ?? "" };
+  if (row.checked_in_at) return { status: "already", ticket };
+
+  const now = new Date().toISOString();
+  db.prepare(`
+    UPDATE tickets SET checked_in_at = ?, checked_in_by = ?, checkin_method = ?, checkin_device_id = ?, checkin_device_name = ?
+    WHERE id = ? AND checked_in_at IS NULL
+  `).run(
+    now, meta?.operatorId ?? null, meta?.method ?? "manual", meta?.deviceId ?? null, meta?.deviceName ?? null, row.id,
+  );
+  ticket.checkedInAt = now;
+  return { status: "ok", ticket };
+}

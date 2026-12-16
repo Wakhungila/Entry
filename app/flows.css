@@ -1,0 +1,502 @@
+/* ==========================================================================
+   Wallet + QR ticket
+   ========================================================================== */
+
+.wallet-page {
+  padding: 46px 0 56px;
+}
+
+.wallet-account {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 16px 9px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  flex: none;
+}
+
+.wallet-account strong,
+.wallet-account span {
+  display: block;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wallet-account strong {
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.wallet-account div span {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.wallet-toolbar,
+.org-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  margin-bottom: 20px;
+}
+
+.wallet-tabs {
+  display: inline-flex;
+  gap: 2px;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--paper-soft);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wallet-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.wallet-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 15px;
+  flex: none;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition:
+    background 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.wallet-tab:hover {
+  color: var(--ink);
+}
+
+.wallet-tab span {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(21, 21, 19, 0.08);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.wallet-tab.active {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow:
+    0 1px 3px rgba(21, 21, 19, 0.1),
+    0 0 0 1px rgba(21, 21, 19, 0.04);
+}
+
+.wallet-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.wallet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.wallet-order {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 25px;
+  background: var(--card);
+  box-shadow: 0 18px 44px -38px rgba(21, 21, 19, 0.5);
+}
+
+.wallet-order-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 22px;
+  border-bottom: 1px dashed var(--line-strong);
+}
+
+.wallet-date {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 62px;
+  flex: none;
+  border-radius: 15px;
+  background: var(--paper);
+  line-height: 1;
+}
+
+.wallet-date span {
+  margin-bottom: 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  color: var(--ink-2);
+}
+
+.wallet-date strong {
+  font-size: 25px;
+  font-weight: 690;
+  letter-spacing: -0.05em;
+}
+
+.wallet-event {
+  flex: 1;
+  min-width: 0;
+}
+
+.wallet-event h3 {
+  margin: 4px 0 4px;
+  font-size: clamp(21px, 2.4vw, 27px);
+  font-weight: 660;
+  letter-spacing: -0.04em;
+  line-height: 1.08;
+}
+
+.wallet-event h3 a:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+
+.wallet-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.wallet-meta svg {
+  flex: none;
+}
+
+.wallet-event-link {
+  flex: none;
+}
+
+.wallet-tickets {
+  padding: 4px 22px;
+}
+
+.wallet-ticket {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.wallet-ticket:last-child {
+  border-bottom: none;
+}
+
+.wallet-ticket-main {
+  min-width: 0;
+}
+
+.wallet-ticket-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 9px;
+}
+
+.wallet-ticket-top strong {
+  font-size: 14.5px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+}
+
+.tier-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.ticket-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: #1a6846;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ticket-status.used {
+  background: var(--ink);
+  color: var(--card);
+}
+
+.ticket-status.missed {
+  background: var(--paper-soft);
+  color: var(--ink-2);
+}
+
+.wallet-code {
+  display: inline-block;
+  margin-top: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  color: var(--ink-2);
+}
+
+.qr-open-btn {
+  flex: none;
+}
+
+.wallet-order-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 25px 25px;
+  background: rgba(234, 229, 218, 0.5);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.wallet-empty {
+  margin-top: 6px;
+}
+
+/* QR modal ---------------------------------------------------------------- */
+
+.qr-ticket {
+  padding: 32px 26px 24px;
+  text-align: center;
+}
+
+.qr-ticket .eyebrow {
+  justify-content: center;
+}
+
+.qr-ticket h2 {
+  margin: 9px 0 4px;
+  font-family: var(--font-serif);
+  font-size: 36px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.qr-when {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.qr-box {
+  display: grid;
+  place-items: center;
+  width: 228px;
+  height: 228px;
+  margin: 18px auto 12px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 14px 34px -24px rgba(21, 21, 19, 0.5);
+}
+
+.qr-box img {
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  object-fit: contain;
+}
+
+.qr-fallback {
+  padding: 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.qr-code {
+  display: inline-block;
+  padding: 6px 11px;
+  border-radius: 8px;
+  background: var(--paper);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  color: var(--ink);
+}
+
+.qr-details {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 18px 0 12px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--line-strong);
+  text-align: left;
+}
+
+.qr-details span {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  margin-bottom: 2px;
+}
+
+.qr-details strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+}
+
+.qr-venue {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.qr-ticket .ticket-status {
+  margin-bottom: 16px;
+}
+
+.qr-actions {
+  display: flex;
+  gap: 9px;
+}
+
+.qr-actions .btn {
+  flex: 1;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+.qr-note {
+  margin-top: 13px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+@media (max-width: 760px) {
+  .wallet-page {
+    padding: 30px 0 42px;
+  }
+  .wallet-account {
+    display: none;
+  }
+  .wallet-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .wallet-order-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 17px 16px;
+  }
+  .wallet-date {
+    width: 50px;
+    height: 54px;
+    border-radius: 13px;
+  }
+  .wallet-date strong {
+    font-size: 22px;
+  }
+  .wallet-event {
+    flex: 1 1 200px;
+  }
+  .wallet-event-link {
+    display: none;
+  }
+  .wallet-tickets {
+    padding: 2px 16px;
+  }
+  .wallet-ticket {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 0;
+  }
+  .qr-open-btn {
+    width: 100%;
+  }
+  .wallet-order-foot {
+    padding: 11px 16px;
+    font-size: 9.5px;
+  }
+  .wallet-order,
+  .wallet-order-foot {
+    border-radius: 21px;
+  }
+  .wallet-order-foot {
+    border-radius: 0 0 21px 21px;
+  }
+  .qr-ticket {
+    padding: 30px 20px 22px;
+  }
+  .qr-box {
+    width: 212px;
+    height: 212px;
+  }
+}
