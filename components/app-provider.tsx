@@ -42,25 +42,24 @@ export default function AppProvider({ initialUser, children }: { initialUser: Us
     }
   }, []);
 
-  const signIn = useCallback(async (email: string, password: string) => {
-    const response = await fetch("/api/auth/login", {
+  const requestOtp = useCallback(async (identifier: string, purpose: "signin" | "signup" = "signin") => {
+    const response = await fetch("/api/auth/otp/request", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ identifier, purpose }),
     });
-    if (!response.ok) throw new Error(await errorMessage(response, "Could not sign you in."));
-    const data = (await response.json()) as { user: User };
-    setUser(data.user);
-    return data.user;
+    if (!response.ok) throw new Error(await errorMessage(response, "Could not send the code."));
+    const data = (await response.json()) as { channel: string };
+    return { channel: data.channel };
   }, []);
 
-  const signUp = useCallback(async (name: string, email: string, password: string) => {
-    const response = await fetch("/api/auth/register", {
+  const verifyOtp = useCallback(async (identifier: string, code: string, name?: string, purpose: "signin" | "signup" = "signin") => {
+    const response = await fetch("/api/auth/otp/verify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, email, password }),
+      body: JSON.stringify({ identifier, code, name, purpose }),
     });
-    if (!response.ok) throw new Error(await errorMessage(response, "Could not create your account."));
+    if (!response.ok) throw new Error(await errorMessage(response, "Could not verify the code."));
     const data = (await response.json()) as { user: User };
     setUser(data.user);
     return data.user;
@@ -111,8 +110,8 @@ export default function AppProvider({ initialUser, children }: { initialUser: Us
   }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, signIn, signUp, signInDemo, signInAdminDemo, signOut, openAuth, toast }),
-    [user, signIn, signUp, signInDemo, signInAdminDemo, signOut, openAuth, toast],
+    () => ({ user, requestOtp, verifyOtp, signInDemo, signInAdminDemo, signOut, openAuth, toast }),
+    [user, requestOtp, verifyOtp, signInDemo, signInAdminDemo, signOut, openAuth, toast],
   );
 
   return (

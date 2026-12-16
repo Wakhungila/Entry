@@ -326,8 +326,43 @@ function initSchema(db: DatabaseSync) {
       PRIMARY KEY (user_id, event_id)
     );
   `);
+  ensureColumn(db, "users", "phone", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "users", "phone_verified", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "users", "email_verified", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "orders", "promo_code", "TEXT");
   ensureColumn(db, "orders", "discount_cents", "INTEGER NOT NULL DEFAULT 0");
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS otp_codes (
+      id TEXT PRIMARY KEY,
+      identifier TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      purpose TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_otp_identifier ON otp_codes(identifier, purpose, created_at);
+    CREATE TABLE IF NOT EXISTS passkeys (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      credential_id TEXT NOT NULL UNIQUE,
+      public_key TEXT NOT NULL,
+      counter INTEGER NOT NULL DEFAULT 0,
+      transports TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);
+    CREATE TABLE IF NOT EXISTS webauthn_challenges (
+      token TEXT PRIMARY KEY,
+      user_id TEXT,
+      challenge TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+  `);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1003,6 +1038,126 @@ export function getUserBySessionToken(token: string): User | null {
 export function deleteSession(token: string) {
   if (!token) return;
   getDb().prepare("DELETE FROM sessions WHERE token = ?").run(token);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Passwordless auth helpers                                                 */
+/* -------------------------------------------------------------------------- */
+
+export function findUserByPhone(phone: string): UserWithHash | null {
+  const db = getDb();
+  const row = db.prepare("SELECT id, name, email, password_hash, bio, role, phone FROM users WHERE phone = ?").get(phone.trim()) as unknown as
+    | { id: string; name: string; email: string; password_hash: string; bio: string; role: string; phone: string }
+    | undefined;
+  if (!row) return null;
+  return {
+    id: row.id, name: row.name, email: row.email, role: row.role as User["role"],
+    passwordHash: row.password_hash, bio: row.bio,
+  };
+}
+
+export function createUserPasswordless(params: { name: string; email?: string; phone?: string }): User {
+  const db = getDb();
+  const id = newId("usr");
+  const email = (params.email ?? "").trim().toLowerCase();
+  const phone = (params.phone ?? "").trim();
+  const name = params.name.trim();
+  db.prepare("INSERT INTO users (id, name, email, password_hash, bio, role, phone, email_verified, created_at) VALUES (?, ?, ?, '', '', 'user', ?, ?, ?)").run(
+    id, name, email, phone, email ? 1 : 0, new Date().toISOString(),
+  );
+  // If phone provided and verified via OTP, mark verified by caller separately.
+  return { id, name, email, role: "user" };
+}
+
+export function createOtpCode(identifier: string, codeHash: string, purpose: string, expiresAt: string): string {
+  const db = getDb();
+  const id = newId("otp");
+  db.prepare("INSERT INTO otp_codes (id, identifier, code_hash, purpose, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+    id, identifier.trim().toLowerCase(), codeHash, purpose, expiresAt, new Date().toISOString(),
+  );
+  return id;
+}
+
+export function findLatestOtp(identifier: string, purpose: string): { id: string; codeHash: string; expiresAt: string; attempts: number; usedAt: string | null } | null {
+  const db = getDb();
+  const row = db.prepare(
+    "SELECT id, code_hash, expires_at, attempts, used_at FROM otp_codes WHERE identifier = ? COLLATE NOCASE AND purpose = ? ORDER BY created_at DESC LIMIT 1",
+  ).get(identifier.trim().toLowerCase(), purpose) as unknown as
+    | { id: string; code_hash: string; expires_at: string; attempts: number; used_at: string | null }
+    | undefined;
+  if (!row) return null;
+  return { id: row.id, codeHash: row.code_hash, expiresAt: row.expires_at, attempts: row.attempts, usedAt: row.used_at };
+}
+
+export function markOtpUsed(id: string) {
+  getDb().prepare("UPDATE otp_codes SET used_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+}
+
+export function incrementOtpAttempts(id: string) {
+  getDb().prepare("UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?").run(id);
+}
+
+export function countRecentOtps(identifier: string, purpose: string, since: string): number {
+  const db = getDb();
+  const row = db.prepare(
+    "SELECT COUNT(*) AS c FROM otp_codes WHERE identifier = ? COLLATE NOCASE AND purpose = ? AND created_at >= ?",
+  ).get(identifier.trim().toLowerCase(), purpose, since) as unknown as { c: number };
+  return row?.c ?? 0;
+}
+
+export function createPasskey(params: { userId: string; credentialId: string; publicKey: string; counter: number; transports: string }): void {
+  const db = getDb();
+  db.prepare("INSERT INTO passkeys (id, user_id, credential_id, public_key, counter, transports, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+    newId("pk"), params.userId, params.credentialId, params.publicKey, params.counter, params.transports, new Date().toISOString(),
+  );
+}
+
+export function findPasskeysByUser(userId: string): { id: string; credentialId: string; publicKey: string; counter: number; transports: string }[] {
+  const db = getDb();
+  const rows = db.prepare("SELECT id, credential_id, public_key, counter, transports FROM passkeys WHERE user_id = ?").all(userId) as unknown as
+    { id: string; credential_id: string; public_key: string; counter: number; transports: string }[];
+  return rows.map((r) => ({ id: r.id, credentialId: r.credential_id, publicKey: r.public_key, counter: r.counter, transports: r.transports }));
+}
+
+export function findPasskeyByCredentialId(credentialId: string): { id: string; userId: string; credentialId: string; publicKey: string; counter: number; transports: string } | null {
+  const db = getDb();
+  const row = db.prepare("SELECT id, user_id, credential_id, public_key, counter, transports FROM passkeys WHERE credential_id = ?").get(credentialId) as unknown as
+    | { id: string; user_id: string; credential_id: string; public_key: string; counter: number; transports: string }
+    | undefined;
+  if (!row) return null;
+  return { id: row.id, userId: row.user_id, credentialId: row.credential_id, publicKey: row.public_key, counter: row.counter, transports: row.transports };
+}
+
+export function updatePasskeyCounter(credentialId: string, counter: number) {
+  getDb().prepare("UPDATE passkeys SET counter = ? WHERE credential_id = ?").run(counter, credentialId);
+}
+
+export function storeChallenge(token: string, userId: string | null, challenge: string, kind: string, expiresAt: string) {
+  const db = getDb();
+  db.prepare("INSERT OR REPLACE INTO webauthn_challenges (token, user_id, challenge, kind, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+    token, userId, challenge, kind, expiresAt, new Date().toISOString(),
+  );
+}
+
+export function findChallenge(token: string): { userId: string | null; challenge: string; kind: string; expiresAt: string } | null {
+  const db = getDb();
+  const row = db.prepare("SELECT user_id, challenge, kind, expires_at FROM webauthn_challenges WHERE token = ?").get(token) as unknown as
+    | { user_id: string | null; challenge: string; kind: string; expires_at: string }
+    | undefined;
+  if (!row) return null;
+  return { userId: row.user_id, challenge: row.challenge, kind: row.kind, expiresAt: row.expires_at };
+}
+
+export function deleteChallenge(token: string) {
+  getDb().prepare("DELETE FROM webauthn_challenges WHERE token = ?").run(token);
+}
+
+export function markPhoneVerified(userId: string, phone: string) {
+  getDb().prepare("UPDATE users SET phone = ?, phone_verified = 1 WHERE id = ?").run(phone, userId);
+}
+
+export function markEmailVerified(userId: string) {
+  getDb().prepare("UPDATE users SET email_verified = 1 WHERE id = ?").run(userId);
 }
 
 /* -------------------------------------------------------------------------- */

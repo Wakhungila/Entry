@@ -1,28 +1,30 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { AlertCircle, ArrowRight, LoaderCircle, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowRight, LoaderCircle, ShieldCheck, Sparkles, KeyRound } from "lucide-react";
 import { useAuth, type AuthMode } from "@/components/auth-context";
 import type { User } from "@/lib/types";
 
 type AuthPanelProps = {
   mode: AuthMode;
   onModeChange: (mode: AuthMode) => void;
-  onSuccess?: (user: User, method: "password" | "demo" | "admin") => void;
+  onSuccess?: (user: User, method: "otp" | "demo" | "admin" | "passkey") => void;
   heading?: string;
   sub?: string;
   showAdminDemo?: boolean;
 };
 
 export default function AuthPanel({ mode, onModeChange, onSuccess, heading, sub, showAdminDemo = true }: AuthPanelProps) {
-  const { signIn, signUp, signInDemo, signInAdminDemo } = useAuth();
+  const { requestOtp, verifyOtp, signInDemo, signInAdminDemo } = useAuth();
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [identifier, setIdentifier] = useState("");
+  const [code, setCode] = useState("");
+  const [step, setStep] = useState<"request" | "verify">("request");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
   const [adminBusy, setAdminBusy] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
 
   function switchMode(next: AuthMode) {
     if (next === mode) return;
@@ -30,35 +32,72 @@ export default function AuthPanel({ mode, onModeChange, onSuccess, heading, sub,
     onModeChange(next);
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || demoBusy || adminBusy) return;
+    if (busy) return;
     setError("");
-    const cleanEmail = email.trim();
-    if (mode === "signup" && name.trim().length < 2) {
-      setError("Enter your full name.");
-      return;
-    }
-    if (!cleanEmail || !cleanEmail.includes("@")) {
-      setError("Enter a valid email address.");
-      return;
-    }
-    if (!password) {
-      setError("Enter your password.");
-      return;
-    }
-    if (mode === "signup" && password.length < 8) {
-      setError("Use at least 8 characters for your password.");
+    const clean = identifier.trim();
+    if (!clean) {
+      setError("Enter your email or phone number.");
       return;
     }
     setBusy(true);
     try {
-      const user = mode === "signin" ? await signIn(cleanEmail, password) : await signUp(name, cleanEmail, password);
-      onSuccess?.(user, "password");
+      await requestOtp(clean, mode === "signup" ? "signup" : "signin");
+      setStep("verify");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not complete that. Try again.");
+      setError(caught instanceof Error ? caught.message : "Could not send the code.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleVerify(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setError("");
+    const clean = identifier.trim();
+    if (!/^[0-9]{6}$/.test(code.trim())) {
+      setError("Enter the 6-digit code.");
+      return;
+    }
+    if (mode === "signup" && name.trim().length < 2) {
+      setError("Enter your full name.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const user = await verifyOtp(clean, code.trim(), mode === "signup" ? name.trim() : undefined, mode === "signup" ? "signup" : "signin");
+      onSuccess?.(user, "otp");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not verify the code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePasskey() {
+    if (passkeyBusy) return;
+    setError("");
+    setPasskeyBusy(true);
+    try {
+      const { startAuthentication } = await import("@simplewebauthn/browser");
+      const optRes = await fetch("/api/auth/passkey/login/options", { method: "POST" });
+      if (!optRes.ok) throw new Error("Could not start passkey sign-in.");
+      const { options, challengeToken } = await optRes.json();
+      const assertion = await startAuthentication({ optionsJSON: options });
+      const verRes = await fetch("/api/auth/passkey/login/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ response: assertion, challengeToken }),
+      });
+      if (!verRes.ok) throw new Error(await (async () => { try { return (await verRes.json()).error; } catch { return "Passkey sign-in failed."; } })());
+      const data = (await verRes.json()) as { user: User };
+      onSuccess?.(data.user, "passkey");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Passkey sign-in failed.");
+    } finally {
+      setPasskeyBusy(false);
     }
   }
 
@@ -98,8 +137,8 @@ export default function AuthPanel({ mode, onModeChange, onSuccess, heading, sub,
         <p>
           {sub ??
             (mode === "signin"
-              ? "Sign in to get your tickets, or take a look around with the demo account."
-              : "One account for your tickets, your wallet, and the events you host.")}
+              ? "Sign in with a code sent to your email or phone. No password needed."
+              : "One account for your tickets, your wallet, and the events you host. We send a code to confirm.")}
         </p>
       </div>
 
@@ -124,63 +163,106 @@ export default function AuthPanel({ mode, onModeChange, onSuccess, heading, sub,
         </button>
       </div>
 
-      <form className="auth-form" onSubmit={handleSubmit} noValidate>
-        {mode === "signup" ? (
+      {step === "request" ? (
+        <form className="auth-form" onSubmit={handleRequest} noValidate>
+          {mode === "signup" ? (
+            <label className="field">
+              <span>Full name</span>
+              <input
+                type="text"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Maya Okafor"
+                autoComplete="name"
+              />
+            </label>
+          ) : null}
           <label className="field">
-            <span>Full name</span>
+            <span>Email or phone number</span>
             <input
               type="text"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="Maya Okafor"
-              autoComplete="name"
+              value={identifier}
+              onChange={(event) => setIdentifier(event.target.value)}
+              placeholder="you@example.com or +2547..."
+              autoComplete="username"
               data-autofocus
             />
           </label>
-        ) : null}
-        <label className="field">
-          <span>Email address</span>
-          <input
-            type="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="you@example.com"
-            autoComplete="email"
-            data-autofocus={mode === "signin" ? true : undefined}
-          />
-        </label>
-        <label className="field">
-          <span>Password</span>
-          <input
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder={mode === "signup" ? "At least 8 characters" : "Your password"}
-            autoComplete={mode === "signup" ? "new-password" : "current-password"}
-          />
-        </label>
 
-        {error ? (
-          <div className="form-error" role="alert">
-            <AlertCircle size={16} />
-            <span>{error}</span>
-          </div>
-        ) : null}
+          {error ? (
+            <div className="form-error" role="alert">
+              <AlertCircle size={16} />
+              <span>{error}</span>
+            </div>
+          ) : null}
 
-        <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={busy || demoBusy || adminBusy}>
-          {busy ? (
-            <>
-              <LoaderCircle size={18} className="spin" />
-              {mode === "signin" ? "Signing in…" : "Creating account…"}
-            </>
-          ) : (
-            <>
-              {mode === "signin" ? "Sign in" : "Create account"}
-              <ArrowRight size={17} />
-            </>
-          )}
+          <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={busy}>
+            {busy ? (
+              <>
+                <LoaderCircle size={18} className="spin" />
+                Sending code…
+              </>
+            ) : (
+              <>
+                Send code
+                <ArrowRight size={17} />
+              </>
+            )}
+          </button>
+        </form>
+      ) : (
+        <form className="auth-form" onSubmit={handleVerify} noValidate>
+          <label className="field">
+            <span>6-digit code</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={code}
+              onChange={(event) => setCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+              placeholder="123456"
+              autoComplete="one-time-code"
+              data-autofocus
+            />
+          </label>
+          <p className="auth-demo-note">Sent to {identifier}. Code expires in 5 minutes.</p>
+
+          {error ? (
+            <div className="form-error" role="alert">
+              <AlertCircle size={16} />
+              <span>{error}</span>
+            </div>
+          ) : null}
+
+          <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={busy}>
+            {busy ? (
+              <>
+                <LoaderCircle size={18} className="spin" />
+                Verifying…
+              </>
+            ) : (
+              <>
+                Verify and continue
+                <ArrowRight size={17} />
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-block"
+            onClick={() => { setStep("request"); setCode(""); setError(""); }}
+            disabled={busy}
+          >
+            Use a different number or email
+          </button>
+        </form>
+      )}
+
+      {step === "request" ? (
+        <button type="button" className="btn btn-secondary btn-block" onClick={handlePasskey} disabled={passkeyBusy || busy}>
+          {passkeyBusy ? <LoaderCircle size={17} className="spin" /> : <KeyRound size={17} />}
+          Sign in with a passkey
         </button>
-      </form>
+      ) : null}
 
       <div className="auth-divider">
         <span>or skip the form</span>
@@ -190,9 +272,6 @@ export default function AuthPanel({ mode, onModeChange, onSuccess, heading, sub,
         {demoBusy ? <LoaderCircle size={17} className="spin" /> : <Sparkles size={17} />}
         Explore the demo account
       </button>
-      <p className="auth-demo-note">
-        Demo: <code>maya@entry.demo</code> · comes with tickets and five events to manage.
-      </p>
       {showAdminDemo ? (
         <>
           <button
@@ -204,9 +283,6 @@ export default function AuthPanel({ mode, onModeChange, onSuccess, heading, sub,
             {adminBusy ? <LoaderCircle size={17} className="spin" /> : <ShieldCheck size={17} />}
             Open the admin demo
           </button>
-          <p className="auth-demo-note">
-            Admin: <code>admin@entry.demo</code> · password <code>admin123</code>
-          </p>
         </>
       ) : null}
     </div>

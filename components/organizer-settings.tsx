@@ -14,6 +14,7 @@ import {
   Save,
   Settings,
   Smartphone,
+  KeyRound,
 } from "lucide-react";
 import AuthGate from "@/components/auth-gate";
 import { useAuth } from "@/components/auth-context";
@@ -38,6 +39,8 @@ export default function OrganizerSettings() {
   const [error, setError] = useState("");
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeyMsg, setPasskeyMsg] = useState("");
 
   const load = useCallback(async () => {
     if (!user) {
@@ -106,6 +109,33 @@ export default function OrganizerSettings() {
       toast(message, "error");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleAddPasskey() {
+    if (passkeyBusy) return;
+    setPasskeyBusy(true);
+    setPasskeyMsg("");
+    try {
+      const { startRegistration } = await import("@simplewebauthn/browser");
+      const optRes = await fetch("/api/auth/passkey/register/options", { method: "POST" });
+      if (!optRes.ok) throw new Error("Could not start passkey registration.");
+      const { options, challengeToken } = await optRes.json();
+      const attestation = await startRegistration({ optionsJSON: options });
+      const verRes = await fetch("/api/auth/passkey/register/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ response: attestation, challengeToken }),
+      });
+      if (!verRes.ok) throw new Error("Could not save passkey.");
+      setPasskeyMsg("Passkey added. You can now sign in with it.");
+      toast("Passkey added.", "success");
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "Could not add passkey.";
+      setPasskeyMsg(message);
+      toast(message, "error");
+    } finally {
+      setPasskeyBusy(false);
     }
   }
 
@@ -284,6 +314,18 @@ export default function OrganizerSettings() {
                       <CheckCircle2 size={15} /> Everything is up to date
                     </span>
                   )}
+                </div>
+
+                <div className="org-settings-passkey">
+                  <div>
+                    <h3>Passkey sign-in</h3>
+                    <p>Add a passkey so you can sign in with your device instead of a code.</p>
+                  </div>
+                  <button type="button" className="btn btn-secondary" onClick={handleAddPasskey} disabled={passkeyBusy}>
+                    {passkeyBusy ? <LoaderCircle size={17} className="spin" /> : <KeyRound size={17} />}
+                    {passkeyBusy ? "Adding…" : "Add a passkey"}
+                  </button>
+                  {passkeyMsg ? <p className="auth-demo-note">{passkeyMsg}</p> : null}
                 </div>
               </form>
 

@@ -75,6 +75,11 @@ export async function sendTicketEmail(params: {
   return sendEmail({ to: params.to, subject: `Your tickets for ${params.eventTitle}`, html, attachments });
 }
 
+export async function sendOtpEmail(params: { to: string; code: string }) {
+  const html = `<p>Your Entry sign-in code is <strong>${escape(params.code)}</strong>.</p><p>It expires in 5 minutes. Never share it with anyone.</p>`;
+  return sendEmail({ to: params.to, subject: "Your Entry sign-in code", html });
+}
+
 export async function sendRefundEmail(params: { to: string; buyerName: string; eventTitle: string; amountCents: number }) {
   const html = `<p>Hi ${escape(params.buyerName)},</p><p>A refund of $${(params.amountCents / 100).toFixed(2)} has been issued for ${escape(params.eventTitle)}.</p>`;
   return sendEmail({ to: params.to, subject: `Refund for ${params.eventTitle}`, html });

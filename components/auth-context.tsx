@@ -8,8 +8,8 @@ export type ToastTone = "default" | "success" | "error";
 
 export type AuthContextValue = {
   user: User | null;
-  signIn: (email: string, password: string) => Promise<User>;
-  signUp: (name: string, email: string, password: string) => Promise<User>;
+  requestOtp: (identifier: string, purpose?: "signin" | "signup") => Promise<{ channel: string }>;
+  verifyOtp: (identifier: string, code: string, name?: string, purpose?: "signin" | "signup") => Promise<User>;
   signInDemo: () => Promise<User>;
   signInAdminDemo: () => Promise<User>;
   signOut: () => Promise<void>;
