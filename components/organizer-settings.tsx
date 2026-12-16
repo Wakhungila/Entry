@@ -41,6 +41,7 @@ export default function OrganizerSettings() {
   const [busy, setBusy] = useState(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [passkeyMsg, setPasskeyMsg] = useState("");
+  const isIpHost = typeof window !== "undefined" && /^\d{1,3}(\.\d{1,3}){3}$/.test(window.location.hostname);
 
   const load = useCallback(async () => {
     if (!user) {
@@ -321,10 +322,16 @@ export default function OrganizerSettings() {
                     <h3>Passkey sign-in</h3>
                     <p>Add a passkey so you can sign in with your device instead of a code.</p>
                   </div>
-                  <button type="button" className="btn btn-secondary" onClick={handleAddPasskey} disabled={passkeyBusy}>
-                    {passkeyBusy ? <LoaderCircle size={17} className="spin" /> : <KeyRound size={17} />}
-                    {passkeyBusy ? "Adding…" : "Add a passkey"}
-                  </button>
+                  {isIpHost ? (
+                    <p className="auth-demo-note">
+                      Passkeys need a domain name (like localhost or a real site). You are on an IP address, so adding a passkey is not available here.
+                    </p>
+                  ) : (
+                    <button type="button" className="btn btn-secondary" onClick={handleAddPasskey} disabled={passkeyBusy}>
+                      {passkeyBusy ? <LoaderCircle size={17} className="spin" /> : <KeyRound size={17} />}
+                      {passkeyBusy ? "Adding…" : "Add a passkey"}
+                    </button>
+                  )}
                   {passkeyMsg ? <p className="auth-demo-note">{passkeyMsg}</p> : null}
                 </div>
               </form>

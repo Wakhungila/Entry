@@ -25,6 +25,7 @@ export default function AuthPanel({ mode, onModeChange, onSuccess, heading, sub,
   const [demoBusy, setDemoBusy] = useState(false);
   const [adminBusy, setAdminBusy] = useState(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const isIpHost = typeof window !== "undefined" && /^\d{1,3}(\.\d{1,3}){3}$/.test(window.location.hostname);
 
   function switchMode(next: AuthMode) {
     if (next === mode) return;
@@ -258,10 +259,16 @@ export default function AuthPanel({ mode, onModeChange, onSuccess, heading, sub,
       )}
 
       {step === "request" ? (
-        <button type="button" className="btn btn-secondary btn-block" onClick={handlePasskey} disabled={passkeyBusy || busy}>
-          {passkeyBusy ? <LoaderCircle size={17} className="spin" /> : <KeyRound size={17} />}
-          Sign in with a passkey
-        </button>
+        isIpHost ? (
+          <p className="auth-demo-note">
+            Passkeys need a domain name (like localhost or a real site). You are on an IP address, so passkey sign-in is not available here. Use the code sign-in above.
+          </p>
+        ) : (
+          <button type="button" className="btn btn-secondary btn-block" onClick={handlePasskey} disabled={passkeyBusy || busy}>
+            {passkeyBusy ? <LoaderCircle size={17} className="spin" /> : <KeyRound size={17} />}
+            Sign in with a passkey
+          </button>
+        )
       ) : null}
 
       <div className="auth-divider">
