@@ -31,6 +31,11 @@ export default function ResaleMarketplace() {
         body: JSON.stringify({ expectedPriceCents: priceCents }),
       });
       if (!res.ok) throw new Error(await errorMessage(res, "Could not buy listing."));
+      const data = await res.json();
+      if (data.url) {
+        window.location.href = data.url;
+        return;
+      }
       await load();
       window.alert("Purchase complete.");
     } catch (caught) {

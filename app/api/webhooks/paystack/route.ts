@@ -82,6 +82,17 @@ export async function POST(request: Request) {
     }
     const resaleListingId = metadata.resaleListingId ? String(metadata.resaleListingId) : "";
     if (resaleListingId) {
+      // Amount check for resale purchases.
+      if (verified) {
+        try {
+          const listing = getDb().prepare("SELECT price_cents FROM resale_listings WHERE id = ?").get(resaleListingId) as { price_cents: number } | undefined;
+          if (listing && verified.amount !== listing.price_cents) {
+            console.error("[webhook] resale amount mismatch", verified.amount, listing.price_cents);
+            flagFraud({ email: buyerEmail, ip: "", reason: `Resale amount mismatch: paid ${verified.amount}, expected ${listing.price_cents}`, severity: "high" });
+            return NextResponse.json({ received: true });
+          }
+        } catch {}
+      }
       try {
         const { finalizeResalePurchase } = await import("@/lib/db");
         await finalizeResalePurchase(reference);
