@@ -7,6 +7,7 @@ import { createSession, findUserByEmail } from "@/lib/db";
 export const runtime = "nodejs";
 
 export async function POST() {
+  if (process.env.NODE_ENV === "production") return jsonError("Not available.", 404);
   const user = findUserByEmail("maya@entry.demo");
   if (!user) return jsonError("The demo account is not available.", 500);
   const block = findUserBlock(user.id, user.email);

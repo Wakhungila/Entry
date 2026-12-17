@@ -16,6 +16,7 @@ async function signIn() {
 }
 
 export async function POST() {
+  if (process.env.NODE_ENV === "production") return jsonError("Not available.", 404);
   const result = await signIn();
   if ("error" in result) return result.error;
   const response = NextResponse.json({ user: { id: result.user.id, name: result.user.name, email: result.user.email, role: result.user.role } });
