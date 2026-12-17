@@ -519,6 +519,34 @@
   font-weight: 600;
 }
 
+.panel-block {
+  margin-top: 16px;
+}
+
+.field-grid-spaced {
+  margin-top: 8px;
+}
+
+.btn-spaced {
+  margin-top: 8px;
+}
+
+.merch-admin-list {
+  margin-top: 12px;
+  list-style: none;
+  padding: 0;
+}
+
+.merch-admin-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+}
+
+.comp-note {
+  margin-top: 4px;
+}
+
 .summary-row.merch .merch-list {
   display: flex;
   flex-direction: column;

@@ -587,9 +587,9 @@ export default function ManageEvent() {
           </div>
         </div>
 
-        <div className="panel reveal" style={{ marginTop: 16 }}>
+        <div className="panel reveal panel-block">
           <h3>Merch &amp; add-ons</h3>
-          <div className="field-grid two" style={{ marginTop: 8 }}>
+          <div className="field-grid two field-grid-spaced">
             <label className="field">
               <span>Name</span>
               <input value={merchName} onChange={(e) => setMerchName(e.target.value)} placeholder="T-shirt" />
@@ -603,13 +603,13 @@ export default function ManageEvent() {
               <input value={merchStock} onChange={(e) => setMerchStock(e.target.value)} placeholder="20" />
             </label>
           </div>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => void addMerch()} disabled={merchBusy} style={{ marginTop: 8 }}>
+          <button type="button" className="btn btn-primary btn-sm btn-spaced" onClick={() => void addMerch()} disabled={merchBusy}>
             {merchBusy ? "Adding…" : "Add merch"}
           </button>
           {merchItems.length > 0 ? (
-            <ul style={{ marginTop: 12, listStyle: "none", padding: 0 }}>
+            <ul className="merch-admin-list">
               {merchItems.map((m) => (
-                <li key={m.id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0" }}>
+                <li key={m.id} className="merch-admin-row">
                   <span>
                     {m.name} · {money(m.price_cents)} · stock {m.stock}
                   </span>
@@ -622,12 +622,12 @@ export default function ManageEvent() {
           ) : null}
         </div>
 
-        <div className="panel reveal" style={{ marginTop: 16 }}>
+        <div className="panel reveal panel-block">
           <h3>Comp tickets</h3>
-          <p className="manage-meta" style={{ marginTop: 4 }}>
+          <p className="manage-meta comp-note">
             {compRemaining} of 10 comp tickets remaining for this event.
           </p>
-          <div className="field-grid two" style={{ marginTop: 8 }}>
+          <div className="field-grid two field-grid-spaced">
             <label className="field">
               <span>Ticket type</span>
               <select value={compTierId} onChange={(e) => setCompTierId(e.target.value)}>
@@ -659,10 +659,9 @@ export default function ManageEvent() {
           </div>
           <button
             type="button"
-            className="btn btn-primary btn-sm"
+            className="btn btn-primary btn-sm btn-spaced"
             onClick={() => void issueComp()}
             disabled={compBusy || compRemaining <= 0}
-            style={{ marginTop: 8 }}
           >
             {compBusy ? "Issuing…" : "Issue comp tickets"}
           </button>
