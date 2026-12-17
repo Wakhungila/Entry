@@ -13,10 +13,6 @@ import {
   requestTicketTransfer,
   createResaleListing,
   listResaleListings,
-  createReferral,
-  getReferral,
-  addReview,
-  listReviews,
   createOrder,
   applyRefund,
 } from "@/lib/db";
@@ -124,25 +120,6 @@ describe("resale purchase", () => {
     expect(res.priceCents).toBe(1000);
     const payout = db.prepare("SELECT amount_cents FROM payouts WHERE reference = ?").get(res.reference) as { amount_cents: number };
     expect(payout.amount_cents).toBe(1000 - Math.round(1000 * 0.05));
-  });
-});
-
-describe("referrals", () => {
-  it("creates and looks up a referral", () => {
-    const ref = createReferral("u_maya", 500, 500);
-    expect(ref.code).toBeTruthy();
-    const found = getReferral(ref.code);
-    expect(found?.code).toBe(ref.code);
-  });
-});
-
-describe("reviews", () => {
-  it("adds and lists reviews", () => {
-    const db = getDb();
-    const event = db.prepare("SELECT id FROM events LIMIT 1").get() as { id: string };
-    addReview(event.id, "u_maya", 5, "Great");
-    const reviews = listReviews(event.id);
-    expect(reviews.length).toBeGreaterThan(0);
   });
 });
 

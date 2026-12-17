@@ -1724,11 +1724,6 @@ export function createOrder(
         tier.early_bird_price_cents != null && tier.early_bird_until && new Date(tier.early_bird_until).getTime() > Date.now()
           ? tier.early_bird_price_cents
           : tier.price_cents;
-      if (tier.dynamic_pricing) {
-        const soldRatio = tier.quantity > 0 ? tier.sold / tier.quantity : 0;
-        if (soldRatio > 0.8) unitPrice = Math.round(unitPrice * 1.25);
-        else if (soldRatio > 0.5) unitPrice = Math.round(unitPrice * 1.1);
-      }
       subtotal += unitPrice * item.quantity;
       resolvedItems.push({ tier, quantity: item.quantity });
     }
