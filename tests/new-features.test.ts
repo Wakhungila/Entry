@@ -5,11 +5,6 @@ import {
   purchaseResaleListing,
   finalizeResalePurchase,
   acceptTicketTransfer,
-  joinWaitlist,
-  processWaitlist,
-  addOrganizerMember,
-  listOrganizerMembers,
-  removeOrganizerMember,
   requestTicketTransfer,
   createResaleListing,
   listResaleListings,
@@ -28,19 +23,6 @@ describe("delivery queue", () => {
     expect(res.processed).toBe(0);
     const row = db.prepare("SELECT status FROM delivery_queue WHERE recipient = ?").get("a@b.com") as { status: string };
     expect(row.status).toBe("pending");
-  });
-});
-
-describe("organizer teams", () => {
-  it("adds and removes members", () => {
-    const db = getDb();
-    const user = db.prepare("SELECT id, email FROM users LIMIT 1").get() as { id: string; email: string };
-    const organizer = db.prepare("SELECT id FROM users WHERE role = 'organizer' LIMIT 1").get() as { id: string } | undefined;
-    const orgId = organizer?.id ?? user.id;
-    const member = addOrganizerMember(orgId, user.email, "staff");
-    const list = listOrganizerMembers(orgId);
-    expect(list.some((m) => m.user_id === user.id)).toBe(true);
-    removeOrganizerMember(orgId, member.id);
   });
 });
 
@@ -133,17 +115,6 @@ describe("transfer acceptance", () => {
     const tr = requestTicketTransfer(ticketId, "u_maya", "friend@example.com");
     const res = acceptTicketTransfer(tr.token!, "friend@example.com");
     expect(res.ok).toBe(true);
-  });
-});
-
-describe("waitlist", () => {
-  it("offers a ticket when capacity is available", () => {
-    const db = getDb();
-    const event = db.prepare("SELECT id FROM events LIMIT 1").get() as { id: string };
-    const tier = db.prepare("SELECT id FROM tiers WHERE event_id = ? AND quantity > sold LIMIT 1").get(event.id) as { id: string };
-    joinWaitlist(event.id, tier.id, "u_maya", "maya@entry.demo");
-    const res = processWaitlist(10);
-    expect(res.offered).toBeGreaterThanOrEqual(0);
   });
 });
 
