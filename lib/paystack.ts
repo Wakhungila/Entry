@@ -5,7 +5,9 @@ export function paystackMockMode(): boolean {
 }
 
 export function paystackConfigured(): boolean {
-  return true;
+  if (process.env.PAYSTACK_MOCK === "1") return true;
+  if (process.env.PAYSTACK_SECRET_KEY) return true;
+  return process.env.NODE_ENV !== "production";
 }
 
 export function getPaystackSecret(): string {
@@ -19,7 +21,12 @@ export function verifyPaystackSignature(raw: string, signature: string | null): 
   if (!signature) return false;
   const crypto = require("node:crypto");
   const hash = crypto.createHmac("sha512", secret).update(raw).digest("hex");
-  return hash === signature;
+  const cryptoMod = require("node:crypto");
+  try {
+    return cryptoMod.timingSafeEqual(Buffer.from(hash), Buffer.from(signature));
+  } catch {
+    return false;
+  }
 }
 
 export async function initializeTransaction(params: {
