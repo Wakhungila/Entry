@@ -24,6 +24,7 @@ import {
   kindLabel,
 } from "@/components/admin/admin-ui";
 import { errorMessage } from "@/lib/http";
+import Pagination, { PAGE_SIZE } from "@/components/pagination";
 import type { AccessHit, AccessKind, AccessRule, AdminAccount } from "@/lib/types";
 
 type AccessData = { rules: AccessRule[]; hits: AccessHit[]; currentIp: string };
@@ -51,6 +52,7 @@ export default function AdminAccess() {
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<AccessRule | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
+  const [page, setPage] = useState(1);
 
   const load = useCallback(async (quiet = false) => {
     if (quiet) setRefreshing(true);
@@ -375,6 +377,7 @@ export default function AdminAccess() {
                   <p>When a blocked IP, bot, or account tries to get in, the request shows up here with its path and rule.</p>
                 </div>
               ) : (
+                <>
                 <div className="admin-table-wrap admin-hits-wrap">
                   <table className="admin-table admin-hits-table">
                     <thead>
@@ -386,7 +389,7 @@ export default function AdminAccess() {
                       </tr>
                     </thead>
                     <tbody>
-                      {data.hits.map((hit) => (
+                      {data.hits.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((hit) => (
                         <tr key={hit.id}>
                           <td>
                             <span className="admin-nowrap">{formatAdminDateTime(hit.createdAt)}</span>
@@ -417,6 +420,8 @@ export default function AdminAccess() {
                     </tbody>
                   </table>
                 </div>
+                <Pagination page={page} total={data.hits.length} onChange={setPage} />
+                </>
               )}
             </section>
           </>

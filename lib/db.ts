@@ -56,6 +56,7 @@ type TierRow = {
   quantity: number;
   sold: number;
   sort_order: number;
+  bundle_size: number;
 };
 
 type OrderRow = {
@@ -297,6 +298,7 @@ function initSchema(db: DatabaseSync) {
   ensureColumn(db, "orders", "refunded_at", "TEXT");
   ensureColumn(db, "tickets", "status", "TEXT NOT NULL DEFAULT 'active'");
   ensureColumn(db, "tickets", "refunded_at", "TEXT");
+  ensureColumn(db, "tiers", "bundle_size", "INTEGER NOT NULL DEFAULT 1");
   db.prepare("UPDATE orders SET payment_status = 'paid' WHERE payment_status IS NULL OR payment_status = ''").run();
   db.prepare("UPDATE tickets SET status = 'active' WHERE status IS NULL OR status = ''").run();
 
@@ -360,6 +362,60 @@ function initSchema(db: DatabaseSync) {
       challenge TEXT NOT NULL,
       kind TEXT NOT NULL,
       expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS webhook_events (
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      reference TEXT NOT NULL,
+      processed_at TEXT NOT NULL,
+      UNIQUE(provider, reference, event_type)
+    );
+    CREATE TABLE IF NOT EXISTS rate_limits (
+      key TEXT NOT NULL,
+      ts INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_rate_limits_key ON rate_limits(key, ts);
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id TEXT PRIMARY KEY,
+      actor_id TEXT,
+      actor_name TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL DEFAULT '',
+      target_id TEXT NOT NULL DEFAULT '',
+      details TEXT NOT NULL DEFAULT '',
+      ip TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at);
+    CREATE TABLE IF NOT EXISTS delivery_log (
+      id TEXT PRIMARY KEY,
+      channel TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      subject TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL,
+      error TEXT NOT NULL DEFAULT '',
+      attempts INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_delivery_status ON delivery_log(status, created_at);
+    CREATE TABLE IF NOT EXISTS fraud_flags (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      email TEXT NOT NULL DEFAULT '',
+      ip TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'medium',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_fraud_created ON fraud_flags(created_at);
+    CREATE TABLE IF NOT EXISTS event_series (
+      id TEXT PRIMARY KEY,
+      organizer_id TEXT NOT NULL REFERENCES users(id),
+      title TEXT NOT NULL,
+      rrule TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
   `);
@@ -744,8 +800,8 @@ function seedIfEmpty(db: DatabaseSync) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'America/New_York', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertTier = db.prepare(`
-    INSERT INTO tiers (id, event_id, name, description, price_cents, quantity, sold, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+    INSERT INTO tiers (id, event_id, name, description, price_cents, quantity, sold, sort_order, bundle_size)
+    VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1)
   `);
   const insertOrder = db.prepare(`
     INSERT INTO orders
@@ -887,16 +943,22 @@ function seedIfEmpty(db: DatabaseSync) {
 /* -------------------------------------------------------------------------- */
 
 function mapTiers(rows: TierRow[]): TicketTier[] {
-  return rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    priceCents: row.price_cents,
-    quantity: row.quantity,
-    sold: row.sold,
-    remaining: Math.max(0, row.quantity - row.sold),
-    sortOrder: row.sort_order,
-  }));
+  return rows.map((row) => {
+    const bundleSize = row.bundle_size ?? 1;
+    const capacity = row.quantity * bundleSize;
+    const remainingBundles = Math.max(0, Math.floor((capacity - row.sold) / bundleSize));
+    return {
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      priceCents: row.price_cents,
+      quantity: row.quantity,
+      sold: row.sold,
+      remaining: remainingBundles,
+      sortOrder: row.sort_order,
+      bundleSize,
+    };
+  });
 }
 
 function groupTiers(rows: TierRow[]): Map<string, TicketTier[]> {
@@ -910,9 +972,9 @@ function groupTiers(rows: TierRow[]): Map<string, TicketTier[]> {
 }
 
 function mapSummary(row: EventRow, tiers: TicketTier[]): EventSummary {
-  const capacity = tiers.reduce((sum, tier) => sum + tier.quantity, 0);
+  const capacity = tiers.reduce((sum, tier) => sum + tier.quantity * tier.bundleSize, 0);
   const sold = tiers.reduce((sum, tier) => sum + tier.sold, 0);
-  const remaining = tiers.reduce((sum, tier) => sum + tier.remaining, 0);
+  const remaining = Math.max(0, capacity - sold);
   const minPriceCents = tiers.length ? Math.min(...tiers.map((tier) => tier.priceCents)) : 0;
   return {
     id: row.id,
@@ -1044,6 +1106,16 @@ export function deleteSession(token: string) {
 /*  Passwordless auth helpers                                                 */
 /* -------------------------------------------------------------------------- */
 
+export function findUserContactsByIdentifier(identifier: string): { userId: string; email: string; phone: string } | null {
+  const db = getDb();
+  const v = identifier.trim().toLowerCase();
+  const row = db.prepare("SELECT id, email, phone FROM users WHERE email = ? OR phone = ?").get(v, identifier.trim()) as
+    | { id: string; email: string; phone: string }
+    | undefined;
+  if (!row) return null;
+  return { userId: row.id, email: row.email ?? "", phone: row.phone ?? "" };
+}
+
 export function findUserByPhone(phone: string): UserWithHash | null {
   const db = getDb();
   const row = db.prepare("SELECT id, name, email, password_hash, bio, role, phone FROM users WHERE phone = ?").get(phone.trim()) as unknown as
@@ -1128,6 +1200,10 @@ export function findPasskeyByCredentialId(credentialId: string): { id: string; u
   return { id: row.id, userId: row.user_id, credentialId: row.credential_id, publicKey: row.public_key, counter: row.counter, transports: row.transports };
 }
 
+export function deletePasskey(id: string, userId: string) {
+  getDb().prepare("DELETE FROM passkeys WHERE id = ? AND user_id = ?").run(id, userId);
+}
+
 export function updatePasskeyCounter(credentialId: string, counter: number) {
   getDb().prepare("UPDATE passkeys SET counter = ? WHERE credential_id = ?").run(counter, credentialId);
 }
@@ -1150,6 +1226,11 @@ export function findChallenge(token: string): { userId: string | null; challenge
 
 export function deleteChallenge(token: string) {
   getDb().prepare("DELETE FROM webauthn_challenges WHERE token = ?").run(token);
+}
+
+export function isPhoneVerified(userId: string): boolean {
+  const row = getDb().prepare("SELECT phone_verified FROM users WHERE id = ?").get(userId) as { phone_verified: number } | undefined;
+  return !!row && row.phone_verified === 1;
 }
 
 export function markPhoneVerified(userId: string, phone: string) {
@@ -1211,6 +1292,18 @@ export function isEventSaved(userId: string, eventId: string): boolean {
   const db = getDb();
   const row = db.prepare("SELECT 1 FROM saved_events WHERE user_id = ? AND event_id = ?").get(userId, eventId);
   return !!row;
+}
+
+export function getEventDetailById(id: string): EventDetail | null {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT e.*, COALESCE(NULLIF(u.org_name, ''), u.name) AS organizer_name, u.bio AS organizer_bio
+    FROM events e JOIN users u ON u.id = e.organizer_id
+    WHERE e.id = ? AND e.status = 'published'
+  `).get(id) as unknown as EventRow | undefined;
+  if (!row) return null;
+  const tiers = db.prepare("SELECT * FROM tiers WHERE event_id = ? ORDER BY sort_order ASC, rowid ASC").all(row.id) as unknown as TierRow[];
+  return mapDetail(row, mapTiers(tiers));
 }
 
 export function getEventDetailBySlug(slug: string): EventDetail | null {
@@ -1315,11 +1408,11 @@ export function createEvent(organizerId: string, input: EventInput): { id: strin
       input.status, JSON.stringify(input.lineup), now,
     );
     const insertTier = db.prepare(`
-      INSERT INTO tiers (id, event_id, name, description, price_cents, quantity, sold, sort_order)
-      VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+      INSERT INTO tiers (id, event_id, name, description, price_cents, quantity, sold, sort_order, bundle_size)
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
     `);
     input.tiers.forEach((tier, index) => {
-      insertTier.run(newId("tier"), id, tier.name, tier.description, tier.priceCents, tier.quantity, index);
+      insertTier.run(newId("tier"), id, tier.name, tier.description, tier.priceCents, tier.quantity, index, tier.bundleSize ?? 1);
     });
     db.prepare("UPDATE users SET role = 'organizer' WHERE id = ? AND role = 'user'").run(organizerId);
     db.exec("COMMIT");
@@ -1365,16 +1458,16 @@ export function updateEvent(eventId: string, organizerId: string, input: EventIn
           );
         }
         db.prepare(`
-          UPDATE tiers SET name = ?, description = ?, price_cents = ?, quantity = ?, sort_order = ?
+          UPDATE tiers SET name = ?, description = ?, price_cents = ?, quantity = ?, sort_order = ?, bundle_size = ?
           WHERE id = ? AND event_id = ?
-        `).run(tier.name, tier.description, tier.priceCents, tier.quantity, index, match.id, eventId);
+        `).run(tier.name, tier.description, tier.priceCents, tier.quantity, index, tier.bundleSize ?? 1, match.id, eventId);
         keptIds.add(match.id);
       } else {
         const newTierId = newId("tier");
         db.prepare(`
-          INSERT INTO tiers (id, event_id, name, description, price_cents, quantity, sold, sort_order)
-          VALUES (?, ?, ?, ?, ?, ?, 0, ?)
-        `).run(newTierId, eventId, tier.name, tier.description, tier.priceCents, tier.quantity, index);
+          INSERT INTO tiers (id, event_id, name, description, price_cents, quantity, sold, sort_order, bundle_size)
+          VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+        `).run(newTierId, eventId, tier.name, tier.description, tier.priceCents, tier.quantity, index, tier.bundleSize ?? 1);
         keptIds.add(newTierId);
       }
     });
@@ -1450,7 +1543,9 @@ export function createOrder(
         | TierRow
         | undefined;
       if (!tier) throw new AppError("One of the selected ticket types no longer exists.", 409);
-      const remaining = Math.max(0, tier.quantity - tier.sold);
+      const bundleSize = tier.bundle_size ?? 1;
+      const capacity = tier.quantity * bundleSize;
+      const remaining = Math.max(0, Math.floor((capacity - tier.sold) / bundleSize));
       if (item.quantity > remaining) {
         throw new AppError(
           remaining === 0
@@ -1505,13 +1600,15 @@ export function createOrder(
     `);
     const tickets: OrderConfirmation["tickets"] = [];
     for (const { tier, quantity } of resolvedItems) {
-      for (let i = 0; i < quantity; i += 1) {
+      const bundleSize = tier.bundle_size ?? 1;
+      const admissions = quantity * bundleSize;
+      for (let i = 0; i < admissions; i += 1) {
         const ticketId = newId("tkt");
         const code = newTicketCode();
         insertTicket.run(ticketId, orderId, eventId, tier.id, code, buyerName, createdAt);
         tickets.push({ id: ticketId, code, attendeeName: buyerName, tierName: tier.name, checkedInAt: null });
       }
-      db.prepare("UPDATE tiers SET sold = sold + ? WHERE id = ?").run(quantity, tier.id);
+      db.prepare("UPDATE tiers SET sold = sold + ? WHERE id = ?").run(quantity * bundleSize, tier.id);
     }
 
     db.exec("COMMIT");
@@ -1546,10 +1643,16 @@ export function applyRefund(
     ).run(newRefunded, new Date().toISOString(), fullyRefunded ? 1 : 0, status === "refunded" ? "refunded" : "partially_refunded", orderId);
     if (ticketIds.length) {
       const stmt = db.prepare("UPDATE tickets SET status = 'refunded', refunded_at = ? WHERE id = ?");
-      for (const tid of ticketIds) stmt.run(new Date().toISOString(), tid);
+      const now = new Date().toISOString();
+      for (const tid of ticketIds) stmt.run(now, tid);
+      // sold is tracked in admissions, so decrement per refunded admission.
+      const tierCounts = new Map<string, number>();
       for (const tid of ticketIds) {
         const t = db.prepare("SELECT tier_id FROM tickets WHERE id = ?").get(tid) as unknown as { tier_id: string } | undefined;
-        if (t) db.prepare("UPDATE tiers SET sold = MAX(0, sold - 1) WHERE id = ?").run(t.tier_id);
+        if (t) tierCounts.set(t.tier_id, (tierCounts.get(t.tier_id) ?? 0) + 1);
+      }
+      for (const [tierId, count] of tierCounts) {
+        db.prepare("UPDATE tiers SET sold = MAX(0, sold - ?) WHERE id = ?").run(count, tierId);
       }
     }
     db.exec("COMMIT");
@@ -1693,4 +1796,147 @@ export function checkInTicket(
   );
   ticket.checkedInAt = now;
   return { status: "ok", ticket };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Audit log                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export function logAudit(params: {
+  actorId?: string | null;
+  actorName?: string;
+  action: string;
+  targetType?: string;
+  targetId?: string;
+  details?: string;
+  ip?: string;
+}): void {
+  const db = getDb();
+  db.prepare(
+    "INSERT INTO audit_log (id, actor_id, actor_name, action, target_type, target_id, details, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(
+    newId("aud"),
+    params.actorId ?? null,
+    params.actorName ?? "",
+    params.action,
+    params.targetType ?? "",
+    params.targetId ?? "",
+    params.details ?? "",
+    params.ip ?? "",
+    new Date().toISOString(),
+  );
+}
+
+export function getAuditLog(limit = 100): {
+  id: string;
+  actorId: string | null;
+  actorName: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  details: string;
+  ip: string;
+  createdAt: string;
+}[] {
+  const db = getDb();
+  const rows = db
+    .prepare("SELECT * FROM audit_log ORDER BY created_at DESC LIMIT ?")
+    .all(limit) as unknown as {
+    id: string;
+    actor_id: string | null;
+    actor_name: string;
+    action: string;
+    target_type: string;
+    target_id: string;
+    details: string;
+    ip: string;
+    created_at: string;
+  }[];
+  return rows.map((r) => ({
+    id: r.id,
+    actorId: r.actor_id,
+    actorName: r.actor_name,
+    action: r.action,
+    targetType: r.target_type,
+    targetId: r.target_id,
+    details: r.details,
+    ip: r.ip,
+    createdAt: r.created_at,
+  }));
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Ticket transfer                                                           */
+/* -------------------------------------------------------------------------- */
+
+export function transferTicket(ticketId: string, userId: string, toEmail: string, toName: string): { ok: boolean; code: string } | null {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT t.id, t.code, t.attendee_name, o.user_id
+    FROM tickets t JOIN orders o ON o.id = t.order_id
+    WHERE t.id = ? AND o.user_id = ?
+  `).get(ticketId, userId) as { id: string; code: string; attendee_name: string; user_id: string } | undefined;
+  if (!row) return null;
+  db.prepare("UPDATE tickets SET attendee_name = ? WHERE id = ?").run(toName || row.attendee_name, ticketId);
+  return { ok: true, code: row.code };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Delivery log                                                              */
+/* -------------------------------------------------------------------------- */
+
+export function logDelivery(params: { channel: "email" | "sms"; recipient: string; subject?: string; status: "sent" | "failed" | "skipped"; error?: string }): string {
+  const db = getDb();
+  const id = newId("del");
+  const now = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO delivery_log (id, channel, recipient, subject, status, error, attempts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)",
+  ).run(id, params.channel, params.recipient, params.subject ?? "", params.status, params.error ?? "", now, now);
+  return id;
+}
+
+export function updateDelivery(id: string, status: "sent" | "failed" | "skipped", error?: string) {
+  const db = getDb();
+  db.prepare("UPDATE delivery_log SET status = ?, error = ?, attempts = attempts + 1, updated_at = ? WHERE id = ?").run(status, error ?? "", new Date().toISOString(), id);
+}
+
+export function getDeliveryLog(limit = 200) {
+  const db = getDb();
+  return db.prepare("SELECT * FROM delivery_log ORDER BY created_at DESC LIMIT ?").all(limit) as unknown as {
+    id: string; channel: string; recipient: string; subject: string; status: string; error: string; attempts: number; created_at: string; updated_at: string;
+  }[];
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Fraud flags                                                               */
+/* -------------------------------------------------------------------------- */
+
+export function flagFraud(params: { userId?: string | null; email?: string; ip?: string; reason: string; severity?: "low" | "medium" | "high" }) {
+  const db = getDb();
+  db.prepare(
+    "INSERT INTO fraud_flags (id, user_id, email, ip, reason, severity, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).run(newId("frd"), params.userId ?? null, params.email ?? "", params.ip ?? "", params.reason, params.severity ?? "medium", new Date().toISOString());
+}
+
+export function getFraudFlags(limit = 200) {
+  const db = getDb();
+  return db.prepare("SELECT * FROM fraud_flags ORDER BY created_at DESC LIMIT ?").all(limit) as unknown as {
+    id: string; user_id: string | null; email: string; ip: string; reason: string; severity: string; created_at: string;
+  }[];
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Event series (recurring)                                                  */
+/* -------------------------------------------------------------------------- */
+
+export function createEventSeries(organizerId: string, title: string, rrule: string): string {
+  const db = getDb();
+  const id = newId("ser");
+  db.prepare("INSERT INTO event_series (id, organizer_id, title, rrule, created_at) VALUES (?, ?, ?, ?, ?)").run(id, organizerId, title, rrule, new Date().toISOString());
+  return id;
+}
+
+export function getEventSeries(organizerId: string) {
+  const db = getDb();
+  return db.prepare("SELECT * FROM event_series WHERE organizer_id = ? ORDER BY created_at DESC").all(organizerId) as unknown as { id: string; organizer_id: string; title: string; rrule: string; created_at: string }[];
 }

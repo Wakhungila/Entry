@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, ReceiptText, Search, Ticket } from "lucide-react";
 import { AdminError, AdminLoading, AdminPageHead, formatAdminDate, formatAdminDateTime, methodLabel } from "@/components/admin/admin-ui";
+import Pagination, { PAGE_SIZE } from "@/components/pagination";
 import { money } from "@/lib/format";
 import { errorMessage } from "@/lib/http";
 import type { AdminOrder, AdminTicket } from "@/lib/types";
@@ -16,7 +17,7 @@ export default function AdminOrders() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState<OrdersTab>("orders");
   const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(40);
+  const [page, setPage] = useState(1);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -38,7 +39,7 @@ export default function AdminOrders() {
   }, [load]);
 
   useEffect(() => {
-    setLimit(tab === "orders" ? 40 : 50);
+    setPage(1);
   }, [tab, query]);
 
   const tickets = useMemo<TicketRow[]>(
@@ -207,7 +208,7 @@ export default function AdminOrders() {
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredOrders.slice(0, limit).map((order) => {
+                        {filteredOrders.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((order) => {
                           const tierCounts = new Map<string, number>();
                           for (const ticket of order.tickets) {
                             tierCounts.set(ticket.tierName, (tierCounts.get(ticket.tierName) ?? 0) + 1);
@@ -263,19 +264,12 @@ export default function AdminOrders() {
                       </tbody>
                     </table>
                   </div>
-                  {filteredOrders.length > limit ? (
-                    <div className="attendees-more">
-                      <button type="button" className="btn btn-secondary" onClick={() => setLimit((count) => count + 60)}>
-                        Show more orders ({filteredOrders.length - limit} left)
-                      </button>
-                    </div>
-                  ) : (
-                    <p className="admin-footnote">
-                      Showing {Math.min(limit, filteredOrders.length)} of {filteredOrders.length} order
-                      {filteredOrders.length === 1 ? "" : "s"}
-                      {needle ? " matching your search" : ""}.
-                    </p>
-                  )}
+                  <p className="admin-footnote">
+                    Showing {Math.min((page) * PAGE_SIZE, filteredOrders.length)} of {filteredOrders.length} order
+                    {filteredOrders.length === 1 ? "" : "s"}
+                    {needle ? " matching your search" : ""}.
+                  </p>
+                  <Pagination page={page} total={filteredOrders.length} onChange={setPage} />
                 </>
               )
             ) : filteredTickets.length === 0 ? (
@@ -302,7 +296,7 @@ export default function AdminOrders() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredTickets.slice(0, limit).map(({ ticket, order }) => (
+                      {filteredTickets.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(({ ticket, order }) => (
                         <tr key={ticket.id}>
                           <td>
                             <div className="admin-stack">
@@ -349,19 +343,12 @@ export default function AdminOrders() {
                     </tbody>
                   </table>
                 </div>
-                {filteredTickets.length > limit ? (
-                  <div className="attendees-more">
-                    <button type="button" className="btn btn-secondary" onClick={() => setLimit((count) => count + 80)}>
-                      Show more tickets ({filteredTickets.length - limit} left)
-                    </button>
-                  </div>
-                ) : (
-                  <p className="admin-footnote">
-                    Showing {Math.min(limit, filteredTickets.length)} of {filteredTickets.length} ticket
-                    {filteredTickets.length === 1 ? "" : "s"}
-                    {needle ? " matching your search" : ""}.
-                  </p>
-                )}
+                                <p className="admin-footnote">
+                  Showing {Math.min(page * PAGE_SIZE, filteredTickets.length)} of {filteredTickets.length} ticket
+                  {filteredTickets.length === 1 ? "" : "s"}
+                  {needle ? " matching your search" : ""}.
+                </p>
+                <Pagination page={page} total={filteredTickets.length} onChange={setPage} />
               </>
             )}
           </>

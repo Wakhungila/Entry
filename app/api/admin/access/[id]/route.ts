@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { handleRouteError, jsonError } from "@/lib/api";
 import { requireAdminApi } from "@/lib/auth";
 import { deleteAccessRule } from "@/lib/access";
+import { logAudit } from "@/lib/db";
 
 export const runtime = "nodejs";
 
@@ -14,6 +15,7 @@ export async function DELETE(_request: Request, context: Context) {
   try {
     const removed = deleteAccessRule(id);
     if (!removed) return jsonError("Rule not found.", 404);
+    logAudit({ actorId: guard.user.id, actorName: guard.user.name, action: "access.rule.delete", targetType: "access_rule", targetId: id, ip: _request.headers.get("x-forwarded-for") ?? "" });
     return NextResponse.json({ ok: true });
   } catch (error) {
     return handleRouteError(error);

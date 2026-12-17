@@ -24,6 +24,7 @@ import {
   roleLabel,
 } from "@/components/admin/admin-ui";
 import { initials, money } from "@/lib/format";
+import Pagination, { PAGE_SIZE } from "@/components/pagination";
 import { errorMessage } from "@/lib/http";
 import type { AdminAccount, AdminAccounts, UserRole } from "@/lib/types";
 
@@ -36,6 +37,7 @@ export default function AdminAccountsPage() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState<AccountTab>("people");
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
   const [roleBusy, setRoleBusy] = useState<string | null>(null);
   const [blockTarget, setBlockTarget] = useState<AdminAccount | null>(null);
   const [blockBusy, setBlockBusy] = useState(false);
@@ -61,6 +63,10 @@ export default function AdminAccountsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [tab, query]);
 
   const adminCount = accounts.filter((account) => account.role === "admin").length;
   const organizers = useMemo(() => accounts.filter((account) => account.role === "organizer"), [accounts]);
@@ -298,6 +304,7 @@ export default function AdminAccountsPage() {
                   </button>
                 </div>
               ) : (
+                <>
                 <div className="admin-table-wrap reveal">
                   <table className="admin-table admin-accounts-table">
                     <thead>
@@ -311,7 +318,7 @@ export default function AdminAccountsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {people.map((account) => {
+                      {people.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((account) => {
                         const isSelf = account.id === currentUser?.id;
                         const isAdmin = account.role === "admin";
                         return (
@@ -401,6 +408,8 @@ export default function AdminAccountsPage() {
                     </tbody>
                   </table>
                 </div>
+                <Pagination page={page} total={people.length} onChange={setPage} />
+                </>
               )
             ) : visibleOrganizers.length === 0 ? (
               <div className="empty-state reveal">
@@ -420,6 +429,7 @@ export default function AdminAccountsPage() {
                 ) : null}
               </div>
             ) : (
+              <>
               <div className="admin-table-wrap reveal">
                 <table className="admin-table admin-organizers-table">
                   <thead>
@@ -433,7 +443,7 @@ export default function AdminAccountsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleOrganizers.map((account) => (
+                    {visibleOrganizers.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((account) => (
                       <tr key={account.id}>
                         <td>
                           <div className="admin-event-cell">
@@ -491,6 +501,8 @@ export default function AdminAccountsPage() {
                   </tbody>
                 </table>
               </div>
+              <Pagination page={page} total={visibleOrganizers.length} onChange={setPage} />
+              </>
             )}
 
             <p className="admin-footnote">

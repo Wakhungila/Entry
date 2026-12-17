@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ScanLine, Search, Smartphone } from "lucide-react";
 import { AdminError, AdminLoading, AdminPageHead, formatAdminDateTime, methodLabel } from "@/components/admin/admin-ui";
+import Pagination, { PAGE_SIZE } from "@/components/pagination";
 import { errorMessage } from "@/lib/http";
 import type { AdminCheckin } from "@/lib/types";
 
@@ -14,7 +15,7 @@ export default function AdminCheckins() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<CheckinFilter>("all");
   const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(60);
+  const [page, setPage] = useState(1);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -36,7 +37,7 @@ export default function AdminCheckins() {
   }, [load]);
 
   useEffect(() => {
-    setLimit(60);
+    setPage(1);
   }, [filter, query]);
 
   const isStaff = (method: AdminCheckin["method"]) => method === "list" || method === "manual" || method === "camera";
@@ -195,7 +196,7 @@ export default function AdminCheckins() {
                       </tr>
                     </thead>
                     <tbody>
-                      {visible.slice(0, limit).map((row) => (
+                      {visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((row) => (
                         <tr key={row.ticketId}>
                           <td>
                             <div className="admin-stack">
@@ -237,19 +238,12 @@ export default function AdminCheckins() {
                     </tbody>
                   </table>
                 </div>
-                {visible.length > limit ? (
-                  <div className="attendees-more">
-                    <button type="button" className="btn btn-secondary" onClick={() => setLimit((count) => count + 80)}>
-                      Show more check-ins ({visible.length - limit} left)
-                    </button>
-                  </div>
-                ) : (
-                  <p className="admin-footnote">
-                    Showing {Math.min(limit, visible.length)} of {visible.length} check-in
-                    {visible.length === 1 ? "" : "s"}
-                    {query.trim() ? " matching your search" : ""}.
-                  </p>
-                )}
+                <p className="admin-footnote">
+                  Showing {Math.min(page * PAGE_SIZE, visible.length)} of {visible.length} check-in
+                  {visible.length === 1 ? "" : "s"}
+                  {query.trim() ? " matching your search" : ""}.
+                </p>
+                <Pagination page={page} total={visible.length} onChange={setPage} />
               </>
             )}
           </>

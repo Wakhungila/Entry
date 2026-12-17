@@ -3,8 +3,8 @@
    ========================================================================== */
 
 .admin-bar {
-  background: var(--ink);
-  color: var(--paper);
+  background: #171613;
+  color: #f3f0e8;
 }
 
 .admin-bar-inner {
@@ -24,7 +24,7 @@
   font-size: 13px;
   font-weight: 650;
   letter-spacing: -0.01em;
-  color: var(--paper);
+  color: #f3f0e8;
 }
 
 .admin-brand svg {
@@ -68,8 +68,8 @@
 }
 
 .admin-tab.active {
-  color: var(--ink);
-  background: var(--paper);
+  color: #171613;
+  background: #f3f0e8;
 }
 
 .admin-who {
@@ -225,7 +225,7 @@
   padding: 34px 16px;
   border: 1px dashed var(--line-strong);
   border-radius: 18px;
-  background: rgba(243, 240, 232, 0.4);
+  background: var(--paper-soft);
   text-align: center;
 }
 
@@ -478,7 +478,7 @@
   text-transform: uppercase;
   color: var(--ink-3);
   white-space: nowrap;
-  background: rgba(243, 240, 232, 0.55);
+  background: var(--paper-soft);
   border-bottom: 1px solid var(--line);
 }
 
@@ -497,7 +497,7 @@
 }
 
 .admin-table tbody tr:hover {
-  background: rgba(243, 240, 232, 0.45);
+  background: color-mix(in srgb, var(--paper) 40%, transparent);
 }
 
 .admin-events-table {

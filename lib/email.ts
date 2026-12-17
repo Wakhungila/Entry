@@ -1,3 +1,5 @@
+import { logDelivery, updateDelivery } from "@/lib/db";
+
 const SENDY_API_URL = (process.env.SENDY_API_URL ?? "https://sendy.cloud/api/v1").replace(/\/$/, "");
 const SENDY_API_KEY = process.env.SENDY_API_KEY ?? "";
 
@@ -8,7 +10,8 @@ export function emailConfigured(): boolean {
 async function sendEmail(params: { to: string; subject: string; html: string; attachments?: { filename: string; content: string }[] }) {
   if (!SENDY_API_KEY) {
     console.log("[email] not configured; skipping email to", params.to);
-    return { skipped: true };
+    const id = logDelivery({ channel: "email", recipient: params.to, subject: params.subject, status: "skipped" });
+    return { skipped: true, deliveryId: id };
   }
   const body: Record<string, unknown> = {
     to: params.to,
@@ -32,14 +35,16 @@ async function sendEmail(params: { to: string; subject: string; html: string; at
       body: JSON.stringify(body),
     });
     const json = await res.json().catch(() => ({}));
+    const deliveryId = logDelivery({ channel: "email", recipient: params.to, subject: params.subject, status: res.ok ? "sent" : "failed", error: res.ok ? undefined : JSON.stringify(json) });
     if (!res.ok) {
       console.error("[email] send failed", res.status, json);
-      return { ok: false, error: JSON.stringify(json) };
+      return { ok: false, error: JSON.stringify(json), deliveryId };
     }
-    return { ok: true, id: (json as { id?: string })?.id };
+    return { ok: true, id: (json as { id?: string })?.id, deliveryId };
   } catch (error) {
     console.error("[email] send failed", error);
-    return { ok: false, error: String(error) };
+    const deliveryId = logDelivery({ channel: "email", recipient: params.to, subject: params.subject, status: "failed", error: String(error) });
+    return { ok: false, error: String(error), deliveryId };
   }
 }
 

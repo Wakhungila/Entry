@@ -189,6 +189,7 @@ export type TicketTier = {
   sold: number;
   remaining: number;
   sortOrder: number;
+  bundleSize: number;
 };
 
 export type EventSummary = {
@@ -235,6 +236,7 @@ export type EventInputTier = {
   description: string;
   priceCents: number;
   quantity: number;
+  bundleSize?: number;
 };
 
 export type EventInput = {

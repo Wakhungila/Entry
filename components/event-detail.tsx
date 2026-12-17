@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import CheckoutModal, { type CheckoutLine } from "@/components/checkout-modal";
 import EventCard from "@/components/event-card";
+import VenueWeather from "@/components/venue-weather";
 import {
   MAX_TICKETS_PER_ORDER,
   cityLine,
@@ -190,6 +191,10 @@ export default function EventDetail({ event, related }: EventDetailProps) {
                 <br />
                 {formatTime(event.doorsAt ?? event.startsAt, event.timezone)}
               </div>
+              <VenueWeather city={event.city} state={event.state} />
+              <a className="btn btn-secondary btn-sm" href={`/api/events/${event.id}/calendar.ics`} style={{ marginTop: 12 }}>
+                Add to calendar
+              </a>
             </section>
           </div>
 
@@ -221,6 +226,7 @@ export default function EventDetail({ event, related }: EventDetailProps) {
                         <span className="tier-price">
                           {tier.priceCents === 0 ? "Free" : money(tier.priceCents)}
                         </span>
+                        {tier.bundleSize > 1 ? <span className="tier-bundle">Bundle of {tier.bundleSize}</span> : null}
                       </div>
                       {tier.description ? <p className="tier-desc">{tier.description}</p> : null}
                       <div className="tier-bottom">

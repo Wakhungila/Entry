@@ -707,14 +707,15 @@ export default function ManageEvent() {
               <h2>Ticket types</h2>
               <div className="tier-breakdown-list">
                 {event.tiers.map((tier) => {
-                  const percent = tier.quantity > 0 ? Math.min(100, Math.round((tier.sold / tier.quantity) * 100)) : 0;
+                  const capacity = tier.quantity * (tier.bundleSize ?? 1);
+                  const percent = capacity > 0 ? Math.min(100, Math.round((tier.sold / capacity) * 100)) : 0;
                   return (
                     <div className="tier-breakdown-row" key={tier.id}>
                       <div className="tier-breakdown-top">
                         <div>
                           <strong>{tier.name}</strong>
                           <span>
-                            {money(tier.priceCents)} · {tier.sold} / {tier.quantity} sold
+                            {money(tier.priceCents)} · {tier.sold} / {tier.quantity * (tier.bundleSize ?? 1)} sold
                           </span>
                         </div>
                         <strong className="tier-breakdown-gross">{money(tier.priceCents * tier.sold)}</strong>

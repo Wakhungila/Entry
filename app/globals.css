@@ -1634,3 +1634,73 @@ html.dark .admin-table td, html[data-theme="dark"] .admin-table td {
   background: var(--paper-soft);
   color: var(--ink);
 }
+
+/* Weather widget (iOS-style live) --------------------------------------- */
+.weather-widget {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--card) 70%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  backdrop-filter: blur(16px) saturate(1.3);
+  box-shadow: 0 6px 18px -12px color-mix(in srgb, var(--ink) 40%, transparent);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  flex: none;
+  white-space: nowrap;
+}
+.weather-widget svg { color: var(--orange); }
+.weather-temp { font-variant-numeric: tabular-nums; }
+.weather-desc { color: var(--ink-2); font-weight: 520; }
+.weather-place {
+  color: var(--ink-3);
+  font-size: 11.5px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+}
+.weather-widget--muted { color: var(--ink-3); }
+.weather-widget--muted svg { color: var(--ink-3); }
+@media (max-width: 900px) {
+  .weather-desc, .weather-place { display: none; }
+  .weather-widget { height: 32px; padding: 0 10px; }
+}
+
+/* Venue weather on event page ------------------------------------------- */
+.venue-weather {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper-soft);
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.venue-weather svg { color: var(--orange); }
+.venue-weather-temp { font-variant-numeric: tabular-nums; }
+.venue-weather-desc { color: var(--ink-2); }
+.venue-weather-wind { color: var(--ink-3); font-size: 12px; }
+.venue-weather--loading { color: var(--ink-3); }
+
+/* Pagination ------------------------------------------------------------- */
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 16px;
+}
+.pagination-info {
+  font-size: 13px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}

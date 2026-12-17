@@ -11,7 +11,25 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params;
   const event = getEventDetailBySlug(slug);
   if (!event) return { title: "Event not found" };
-  return { title: event.title, description: event.tagline };
+  const url = `${process.env.NEXT_PUBLIC_APP_URL ?? ""}/events/${slug}`;
+  return {
+    title: event.title,
+    description: event.tagline,
+    openGraph: {
+      title: event.title,
+      description: event.tagline,
+      type: "website",
+      url,
+      images: event.coverUrl ? [{ url: event.coverUrl, alt: event.title }] : [],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: event.title,
+      description: event.tagline,
+      images: event.coverUrl ? [event.coverUrl] : [],
+    },
+    alternates: { canonical: url },
+  };
 }
 
 export default async function EventPage({ params }: PageProps) {

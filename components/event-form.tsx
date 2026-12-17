@@ -31,6 +31,7 @@ type FormTier = {
   price: string;
   quantity: string;
   sold: number;
+  bundleSize: string;
 };
 
 type EventFormProps = {
@@ -209,6 +210,7 @@ export default function EventForm({ mode, initial }: EventFormProps) {
           price: moneyInput(tier.priceCents),
           quantity: String(tier.quantity),
           sold: tier.sold,
+          bundleSize: String(tier.bundleSize ?? 1),
         }))
       : [
           {
@@ -218,6 +220,7 @@ export default function EventForm({ mode, initial }: EventFormProps) {
             price: "",
             quantity: "100",
             sold: 0,
+            bundleSize: "1",
           },
         ],
   );
@@ -237,7 +240,7 @@ export default function EventForm({ mode, initial }: EventFormProps) {
     if (tiers.length >= 8) return;
     setTiers((current) => [
       ...current,
-      { key: newTierKey(), name: "", description: "", price: "", quantity: "50", sold: 0 },
+      { key: newTierKey(), name: "", description: "", price: "", quantity: "50", sold: 0, bundleSize: "1" },
     ]);
   }
 
@@ -321,11 +324,16 @@ export default function EventForm({ mode, initial }: EventFormProps) {
       if (capacity < tier.sold) {
         return `${label}: capacity cannot be lower than ${tier.sold}, which is already sold.`;
       }
+      const bundleText = tier.bundleSize.trim();
+      if (!/^\d+$/.test(bundleText)) return `${label}: bundle size must be a whole number.`;
+      const bundle = Number(bundleText);
+      if (bundle < 1 || bundle > 20) return `${label}: bundle size must be between 1 and 20.`;
       const item: EventInput["tiers"][number] = {
         name,
         description: tier.description.trim(),
         priceCents,
         quantity: capacity,
+        bundleSize: bundle,
       };
       if (tier.id) item.id = tier.id;
       parsedTiers.push(item);
@@ -646,6 +654,16 @@ export default function EventForm({ mode, initial }: EventFormProps) {
                         max={100000}
                         value={tier.quantity}
                         onChange={(event) => updateTier(tier.key, { quantity: event.target.value })}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Bundle size</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={tier.bundleSize}
+                        onChange={(event) => updateTier(tier.key, { bundleSize: event.target.value })}
                       />
                     </label>
                   </div>

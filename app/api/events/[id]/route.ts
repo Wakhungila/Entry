@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { handleRouteError, jsonError, readJsonBody } from "@/lib/api";
 import { getSessionUser } from "@/lib/auth";
-import { getOwnedEvent, setEventSalesPaused, updateEvent, updateEventStatus } from "@/lib/db";
+import { getOwnedEvent, setEventSalesPaused, updateEvent, updateEventStatus, findPasskeysByUser } from "@/lib/db";
 import { validateEventInput } from "@/lib/validate";
 
 export const runtime = "nodejs";
@@ -52,6 +52,9 @@ export async function PATCH(request: Request, context: Context) {
     if (!status && !changesPaused) return jsonError("Choose a setting to update.");
 
     let result: Record<string, unknown> = { id };
+    if (status === "published" && findPasskeysByUser(user.id).length === 0) {
+      return jsonError("Add a passkey before publishing an event.", 403);
+    }
     if (status) {
       const event = updateEventStatus(id, user.id, status);
       result = { ...result, ...event, status };

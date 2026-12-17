@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { jsonError, readJsonBody } from "@/lib/api";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
-import { isValidIdentifier, generateOtpCode } from "@/lib/otp";
-import { hashOtp } from "@/lib/otp";
+import { isValidIdentifier, generateOtpCode, hashOtp } from "@/lib/otp";
 import { createOtpCode, countRecentOtps } from "@/lib/db";
 import { sendOtpEmail } from "@/lib/email";
 import { sendSms } from "@/lib/sms";
@@ -33,18 +32,25 @@ export async function POST(request: Request) {
   const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
   createOtpCode(parsed.value, hash, purpose, expiresAt);
 
+  const testMode = process.env.ENTRY_TEST_MODE === "1" || process.env.ENTRY_TEST_MODE === "true";
+  const emailMock = !process.env.SENDY_API_KEY;
+  const smsMock = !process.env.MOBILESASA_TOKEN && !process.env.MOBILESASA_API_TOKEN;
+  const mock = parsed.kind === "email" ? emailMock : smsMock;
+
   if (parsed.kind === "email") {
-    // Mock mode: log code to console so dev flow works without Sendy.
-    if (!process.env.SENDY_API_KEY) {
+    if (mock && testMode) {
       console.log(`[otp] email code for ${parsed.value}: ${code}`);
     }
     await sendOtpEmail({ to: parsed.value, code });
   } else {
-    if (!process.env.AFRICAS_TALKING_API_KEY && !process.env.AT_API_KEY) {
+    if (mock && testMode) {
       console.log(`[otp] sms code for ${parsed.value}: ${code}`);
     }
     await sendSms({ to: parsed.value, message: `Your Entry code is ${code}. It expires in 5 minutes.` });
   }
 
-  return NextResponse.json({ ok: true, channel: parsed.kind });
+  // Only expose the mock code when explicitly in test mode, to avoid leaking
+  // OTP codes in production responses.
+  const exposeCode = mock && testMode;
+  return NextResponse.json({ ok: true, channel: parsed.kind, ...(exposeCode ? { code } : {}) });
 }

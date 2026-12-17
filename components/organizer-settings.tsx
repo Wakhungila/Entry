@@ -41,6 +41,7 @@ export default function OrganizerSettings() {
   const [busy, setBusy] = useState(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [passkeyMsg, setPasskeyMsg] = useState("");
+  const [passkeys, setPasskeys] = useState<{ id: string; transports: string }[]>([]);
   const isIpHost = typeof window !== "undefined" && /^\d{1,3}(\.\d{1,3}){3}$/.test(window.location.hostname);
 
   const load = useCallback(async () => {
@@ -62,6 +63,11 @@ export default function OrganizerSettings() {
         website: data.profile.website,
         bio: data.profile.bio,
       });
+      const pkRes = await fetch("/api/auth/passkey/list", { cache: "no-store" });
+      if (pkRes.ok) {
+        const pkData = (await pkRes.json()) as { passkeys: { id: string; transports: string }[] };
+        setPasskeys(pkData.passkeys ?? []);
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not load your profile.");
     } finally {
@@ -129,10 +135,30 @@ export default function OrganizerSettings() {
         body: JSON.stringify({ response: attestation, challengeToken }),
       });
       if (!verRes.ok) throw new Error("Could not save passkey.");
+      const pkRes = await fetch("/api/auth/passkey/list", { cache: "no-store" });
+      if (pkRes.ok) setPasskeys(((await pkRes.json()) as { passkeys: { id: string; transports: string }[] }).passkeys ?? []);
       setPasskeyMsg("Passkey added. You can now sign in with it.");
       toast("Passkey added.", "success");
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : "Could not add passkey.";
+      setPasskeyMsg(message);
+      toast(message, "error");
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
+
+  async function handleRemovePasskey(id: string) {
+    if (passkeyBusy) return;
+    setPasskeyBusy(true);
+    try {
+      const res = await fetch(`/api/auth/passkey/${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(await errorMessage(res, "Could not remove passkey."));
+      setPasskeys((current) => current.filter((p) => p.id !== id));
+      setPasskeyMsg("Passkey removed.");
+      toast("Passkey removed.", "success");
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "Could not remove passkey.";
       setPasskeyMsg(message);
       toast(message, "error");
     } finally {
@@ -333,6 +359,18 @@ export default function OrganizerSettings() {
                     </button>
                   )}
                   {passkeyMsg ? <p className="auth-demo-note">{passkeyMsg}</p> : null}
+                  {passkeys.length > 0 ? (
+                    <ul className="auth-demo-note" style={{ listStyle: "none", padding: 0, margin: "0.5rem 0 0" }}>
+                      {passkeys.map((p) => (
+                        <li key={p.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                          <span>Passkey ({p.transports || "device"})</span>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleRemovePasskey(p.id)} disabled={passkeyBusy}>
+                            Remove
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
               </form>
 

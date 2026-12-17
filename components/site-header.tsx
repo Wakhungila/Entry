@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth-context";
 import ThemeToggle from "@/components/theme-toggle";
+import WeatherWidget from "@/components/weather-widget";
 import { initials } from "@/lib/format";
 
 export default function SiteHeader() {
@@ -70,6 +71,7 @@ export default function SiteHeader() {
   return (
     <header className="site-header">
       <div className="container header-inner">
+        <WeatherWidget />
         <Link href="/" className="brand" aria-label="Entry home" onClick={closeMenus}>
           entry<span className="brand-dot">.</span>
         </Link>

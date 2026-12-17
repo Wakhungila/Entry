@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth-context";
 import { AdminError, AdminLoading, AdminPageHead, ConfirmDialog } from "@/components/admin/admin-ui";
+import Pagination, { PAGE_SIZE } from "@/components/pagination";
 import { formatShortDate, formatTime, money } from "@/lib/format";
 import { errorMessage } from "@/lib/http";
 import type { AdminEvent } from "@/lib/types";
@@ -30,6 +31,7 @@ export default function AdminEvents({ initialOrganizer = "" }: { initialOrganize
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<EventFilter>("all");
+  const [page, setPage] = useState(1);
   const [organizerId, setOrganizerId] = useState(initialOrganizer);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<AdminEvent | null>(null);
@@ -74,6 +76,8 @@ export default function AdminEvents({ initialOrganizer = "" }: { initialOrganize
     }),
     [scoped],
   );
+
+  useEffect(() => { setPage(1); }, [filter, query, organizerId]);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -230,7 +234,7 @@ export default function AdminEvents({ initialOrganizer = "" }: { initialOrganize
                     </tr>
                   </thead>
                   <tbody>
-                    {visible.map((event) => {
+                    {visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((event) => {
                       const percent = event.capacity > 0 ? Math.min(100, Math.round((event.sold / event.capacity) * 100)) : 0;
                       const statusLabel = event.isPast
                         ? "Past"
@@ -360,9 +364,10 @@ export default function AdminEvents({ initialOrganizer = "" }: { initialOrganize
             )}
 
             <p className="admin-footnote">
-              Showing {visible.length} of {scoped.length} event{scoped.length === 1 ? "" : "s"}. Deleting an event also removes its orders,
+              Showing {Math.min(page * PAGE_SIZE, visible.length)} of {visible.length} event{visible.length === 1 ? "" : "s"}. Deleting an event also removes its orders,
               tickets, check-in records, and scanner devices.
             </p>
+            <Pagination page={page} total={visible.length} onChange={setPage} />
           </>
         ) : null}
       </div>

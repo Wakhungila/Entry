@@ -77,8 +77,8 @@ export function getAdminEvents(): AdminEvent[] {
     SELECT e.id, e.slug, e.title, e.category, e.cover_url, e.accent, e.status, e.sales_paused, e.featured,
            e.starts_at, e.ends_at, e.timezone, e.venue, e.city, e.state, e.organizer_id, e.created_at,
            u.name AS organizer_name, u.email AS organizer_email,
-           COALESCE((SELECT SUM(t.quantity) FROM tiers t WHERE t.event_id = e.id), 0) AS capacity,
-           COALESCE((SELECT SUM(t.sold) FROM tiers t WHERE t.event_id = e.id), 0) AS sold,
+                       COALESCE((SELECT SUM(t.quantity * t.bundle_size) FROM tiers t WHERE t.event_id = e.id), 0) AS capacity,
+            COALESCE((SELECT SUM(t.sold) FROM tiers t WHERE t.event_id = e.id), 0) AS sold,
            COALESCE((SELECT SUM(t.sold * t.price_cents) FROM tiers t WHERE t.event_id = e.id), 0) AS gross_cents,
            (SELECT COUNT(*) FROM orders o WHERE o.event_id = e.id) AS order_count,
            (SELECT COUNT(*) FROM tickets t WHERE t.event_id = e.id AND t.checked_in_at IS NOT NULL) AS checked_in

@@ -150,11 +150,25 @@ export function validateEventInput(raw: unknown): ValidationResult<EventInput> {
     ) {
       return { ok: false, error: `Ticket ${index + 1}: quantity must be between 1 and 100,000.` };
     }
+    const bundleSize = item.bundleSize;
+    let normalizedBundle = 1;
+    if (bundleSize !== undefined) {
+      if (
+        typeof bundleSize !== "number" ||
+        !Number.isInteger(bundleSize) ||
+        bundleSize < 1 ||
+        bundleSize > 20
+      ) {
+        return { ok: false, error: `Ticket ${index + 1}: bundle size must be between 1 and 20.` };
+      }
+      normalizedBundle = bundleSize;
+    }
     const tier: EventInputTier = {
       name,
       description: tierDescription,
       priceCents,
       quantity,
+      bundleSize: normalizedBundle,
     };
     const id = text(item.id);
     if (id) tier.id = id;

@@ -4,6 +4,7 @@ import { createOrder } from "@/lib/db";
 import { getDb } from "@/lib/db";
 import { sendTicketEmail } from "@/lib/email";
 import { incrementPromoUse } from "@/lib/promo";
+import { flagFraud } from "@/lib/db";
 
 export const runtime = "nodejs";
 
@@ -26,6 +27,17 @@ export async function POST(request: Request) {
     const data = event.data ?? {};
     const reference = String(data.reference ?? "");
     const metadata = (data.metadata ?? {}) as Record<string, unknown>;
+
+    // Idempotency: skip already-processed charge.success events.
+    try {
+      const existing = getDb()
+        .prepare("SELECT id FROM webhook_events WHERE provider = ? AND reference = ? AND event_type = ?")
+        .get("paystack", reference, "charge.success") as { id: string } | undefined;
+      if (existing) {
+        return NextResponse.json({ received: true, duplicate: true });
+      }
+    } catch {}
+
 
     // Harden: verify the transaction with Paystack before finalizing.
     // In mock mode (no real keys), skip remote verification.
@@ -59,6 +71,7 @@ export async function POST(request: Request) {
     }
     if (verified && expectedTotal > 0 && verified.amount !== expectedTotal) {
       console.error("[webhook] amount mismatch", verified.amount, expectedTotal);
+      flagFraud({ email: buyerEmail, ip: "", reason: `Paystack amount mismatch: paid ${verified.amount}, expected ${expectedTotal}`, severity: "high" });
       return NextResponse.json({ received: true });
     }
     if (userId && eventId && buyerName && buyerEmail && items.length && reference) {
@@ -86,6 +99,12 @@ export async function POST(request: Request) {
           reference: order.reference,
           tickets: order.tickets.map((t) => ({ code: t.code, tierName: t.tierName })),
         }).catch(() => {});
+        try {
+          const { newId } = await import("@/lib/security");
+          getDb()
+            .prepare("INSERT OR IGNORE INTO webhook_events (id, provider, event_type, reference, processed_at) VALUES (?, ?, ?, ?, ?)")
+            .run(newId("wh"), "paystack", "charge.success", reference, new Date().toISOString());
+        } catch {}
       } catch (err) {
         console.error("[webhook] finalize failed", err);
       }

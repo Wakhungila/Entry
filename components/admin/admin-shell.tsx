@@ -8,6 +8,8 @@ import {
   LayoutDashboard,
   ReceiptText,
   ScanLine,
+  FileText,
+  BarChart3,
   ShieldBan,
   ShieldCheck,
   Users,
@@ -21,6 +23,8 @@ const TABS = [
   { href: "/admin/checkins", label: "Check-ins", icon: ScanLine },
   { href: "/admin/accounts", label: "Accounts", icon: Users },
   { href: "/admin/access", label: "Access", icon: ShieldBan },
+  { href: "/admin/audit", label: "Audit", icon: FileText },
+  { href: "/admin/analytics", label: "Analytics", icon: BarChart3 },
 ];
 
 export default function AdminShell({ user, children }: { user: User; children: ReactNode }) {

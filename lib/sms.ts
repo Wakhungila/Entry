@@ -1,39 +1,43 @@
-const AT_USERNAME = process.env.AFRICAS_TALKING_USERNAME ?? process.env.AT_USERNAME ?? "";
-const AT_API_KEY = process.env.AFRICAS_TALKING_API_KEY ?? process.env.AT_API_KEY ?? "";
-const AT_SENDER = process.env.AFRICAS_TALKING_SENDER_ID ?? "";
+import { logDelivery } from "@/lib/db";
+
+const MS_TOKEN = process.env.MOBILESASA_TOKEN ?? process.env.MOBILESASA_API_TOKEN ?? "";
+const MS_SENDER = process.env.MOBILESASA_SENDER_ID ?? "MOBILESASA";
 
 export function smsConfigured(): boolean {
-  return Boolean(AT_USERNAME && AT_API_KEY);
+  return Boolean(MS_TOKEN);
 }
 
 export async function sendSms(params: { to: string; message: string }): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
   if (!smsConfigured()) {
     console.log("[sms] not configured; would send to", params.to, ":", params.message);
+    logDelivery({ channel: "sms", recipient: params.to, subject: params.message.slice(0, 80), status: "skipped" });
     return { ok: true, skipped: true };
   }
   try {
-    const body = new URLSearchParams();
-    body.set("username", AT_USERNAME);
-    body.set("to", params.to);
-    body.set("message", params.message);
-    if (AT_SENDER) body.set("from", AT_SENDER);
-    const res = await fetch("https://api.africastalking.com/version1/messaging", {
+    const res = await fetch("https://api.mobilesasa.com/v1/send/message", {
       method: "POST",
       headers: {
-        apiKey: AT_API_KEY,
-        "Content-Type": "application/x-www-form-urlencoded",
+        Authorization: `Bearer ${MS_TOKEN}`,
+        "Content-Type": "application/json",
         Accept: "application/json",
       },
-      body: body.toString(),
+      body: JSON.stringify({
+        senderID: MS_SENDER,
+        phone: params.to,
+        message: params.message,
+      }),
     });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
+    const json = (await res.json().catch(() => ({}))) as { status?: boolean; message?: string; responseCode?: string };
+    if (!res.ok || json.status === false) {
       console.error("[sms] send failed", res.status, json);
-      return { ok: false, error: JSON.stringify(json) };
+      logDelivery({ channel: "sms", recipient: params.to, subject: params.message.slice(0, 80), status: "failed", error: json.message ?? JSON.stringify(json) });
+      return { ok: false, error: json.message ?? JSON.stringify(json) };
     }
+    logDelivery({ channel: "sms", recipient: params.to, subject: params.message.slice(0, 80), status: "sent" });
     return { ok: true };
   } catch (error) {
     console.error("[sms] send failed", error);
+    logDelivery({ channel: "sms", recipient: params.to, subject: params.message.slice(0, 80), status: "failed", error: String(error) });
     return { ok: false, error: String(error) };
   }
 }

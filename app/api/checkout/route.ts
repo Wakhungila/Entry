@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { handleRouteError, jsonError, readJsonBody } from "@/lib/api";
 import { getSessionUser } from "@/lib/auth";
 import { describeBlock, findEmailBlock, findUserBlock } from "@/lib/access";
-import { getDb } from "@/lib/db";
+import { getDb, isPhoneVerified } from "@/lib/db";
 import { initializeTransaction, paystackConfigured } from "@/lib/paystack";
 import { validateCheckoutItems, validateEmail } from "@/lib/validate";
 import { validatePromoCode } from "@/lib/promo";
@@ -51,15 +51,20 @@ export async function POST(request: Request) {
     const resolved: { tierId: string; tierName: string; quantity: number; priceCents: number }[] = [];
     for (const item of items.data) {
       const tier = db.prepare("SELECT * FROM tiers WHERE id = ? AND event_id = ?").get(item.tierId, eventId) as
-        | { id: string; name: string; price_cents: number; quantity: number; sold: number }
+        | { id: string; name: string; price_cents: number; quantity: number; sold: number; bundle_size: number }
         | undefined;
       if (!tier) throw new Error("One of the selected ticket types no longer exists.");
-      const remaining = Math.max(0, tier.quantity - tier.sold);
+      const bundleSize = tier.bundle_size ?? 1;
+      const capacity = tier.quantity * bundleSize;
+      const remaining = Math.max(0, Math.floor((capacity - tier.sold) / bundleSize));
       if (item.quantity > remaining) {
         throw new Error(remaining === 0 ? `${tier.name} is sold out.` : `Only ${remaining} ${tier.name} tickets left.`);
       }
       subtotal += tier.price_cents * item.quantity;
       resolved.push({ tierId: tier.id, tierName: tier.name, quantity: item.quantity, priceCents: tier.price_cents });
+    }
+    if (subtotal > 0 && !isPhoneVerified(user.id)) {
+      return jsonError("Verify your phone number before buying paid tickets.", 403);
     }
     const feeCents = feeFor(subtotal);
     let discountCents = 0;

@@ -2,10 +2,9 @@ import { NextResponse } from "next/server";
 import { jsonError, readJsonBody } from "@/lib/api";
 import { attachSessionCookie } from "@/lib/auth";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
-import { isValidIdentifier } from "@/lib/otp";
-import { verifyOtp } from "@/lib/otp";
+import { isValidIdentifier, verifyOtp } from "@/lib/otp";
 import { findLatestOtp, markOtpUsed, incrementOtpAttempts } from "@/lib/db";
-import { findUserByEmail, findUserByPhone, createUserPasswordless, markEmailVerified, markPhoneVerified, createSession } from "@/lib/db";
+import { findUserByEmail, findUserByPhone, findUserContactsByIdentifier, createUserPasswordless, markEmailVerified, markPhoneVerified, createSession } from "@/lib/db";
 import { describeBlock, findUserBlock, findEmailBlock } from "@/lib/access";
 
 export const runtime = "nodejs";
@@ -22,7 +21,20 @@ export async function POST(request: Request) {
   const code = typeof body.code === "string" ? body.code.trim() : "";
   if (!/^[0-9]{6}$/.test(code)) return jsonError("Enter the 6-digit code.");
 
-  const otp = findLatestOtp(parsed.value, typeof body.purpose === "string" ? body.purpose : "signin");
+  const purpose = typeof body.purpose === "string" ? body.purpose : "signin";
+  // Cross-channel: a code requested on one of the user's identifiers can be
+  // verified using any other identifier linked to the same account.
+  const contacts = findUserContactsByIdentifier(parsed.value);
+  const candidates = [parsed.value];
+  if (contacts) {
+    if (contacts.email) candidates.push(contacts.email);
+    if (contacts.phone) candidates.push(contacts.phone);
+  }
+  let otp: ReturnType<typeof findLatestOtp> = null;
+  for (const c of candidates) {
+    const found = findLatestOtp(c, purpose);
+    if (found && !found.usedAt) { otp = found; break; }
+  }
   if (!otp || otp.usedAt) return jsonError("That code is not valid. Request a new one.", 401);
   if (new Date(otp.expiresAt) < new Date()) return jsonError("That code has expired. Request a new one.", 401);
   if (otp.attempts >= 5) return jsonError("Too many wrong attempts. Request a new code.", 429);

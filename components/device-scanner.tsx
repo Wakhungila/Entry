@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -45,7 +45,25 @@ export default function DeviceScanner({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<CheckInResult | null>(null);
   const [online, setOnline] = useState(true);
+  const [syncTick, setSyncTick] = useState(0);
   const [queued, setQueued] = useState<string[]>([]);
+  const queuedRef = useRef<string[]>([]);
+  useEffect(() => { queuedRef.current = queued; }, [queued]);
+
+  const queueKey = `entry-scan-queue:${token}`;
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(queueKey);
+      if (raw) setQueued(JSON.parse(raw) as string[]);
+    } catch {}
+  }, [queueKey]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(queueKey, JSON.stringify(queued));
+    } catch {}
+  }, [queued, queueKey]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -68,6 +86,8 @@ export default function DeviceScanner({ token }: { token: string }) {
     setOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
     function onOnline() { setOnline(true); }
     function onOffline() { setOnline(false); }
+    function onOnlineSync() { setOnline(true); }
+    window.addEventListener("online", onOnlineSync);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     return () => {
@@ -80,9 +100,43 @@ export default function DeviceScanner({ token }: { token: string }) {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!online) return;
+    const toSync = queuedRef.current;
+    if (toSync.length === 0) return;
+    let cancelled = false;
+    async function sync() {
+      const remaining: string[] = [];
+      for (const code of toSync) {
+        if (cancelled) return;
+        try {
+          const response = await fetch(`/api/scan/${encodeURIComponent(token)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code }),
+          });
+          if (!response.ok) {
+            remaining.push(code);
+          }
+        } catch {
+          remaining.push(code);
+        }
+      }
+      if (!cancelled) setQueued(remaining);
+    }
+    void sync();
+    return () => { cancelled = true; };
+  }, [online, token, syncTick]);
+
   async function submit(raw: string, source: ScannerMode) {
     const clean = raw.trim();
     if (!clean || busy) return;
+    if (!online) {
+      setQueued((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+      setFeedback({ status: "invalid", message: "Queued for sync when the connection returns." });
+      setCode("");
+      return;
+    }
     setBusy(true);
     try {
       const response = await fetch(`/api/scan/${encodeURIComponent(token)}`, {
@@ -108,7 +162,9 @@ export default function DeviceScanner({ token }: { token: string }) {
         );
       }
     } catch {
-      setFeedback({ status: "invalid", message: "The network dropped. Check the connection and try again." });
+      // Queue the scan for later sync when offline.
+      setQueued((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+      setFeedback({ status: "invalid", message: "Queued for sync when the connection returns." });
     } finally {
       setBusy(false);
     }
@@ -207,6 +263,17 @@ export default function DeviceScanner({ token }: { token: string }) {
         {!online ? (
           <div className="scan-offline-banner" role="status">
             You are offline. Scans will be queued and retried when the connection returns.
+          </div>
+        ) : null}
+
+        {queued.length > 0 ? (
+          <div className="scan-offline-banner" role="status">
+            {queued.length} scan{queued.length === 1 ? "" : "s"} queued. {online ? "Syncing…" : "Will sync when online."}
+            {online ? (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSyncTick((t) => t + 1)} style={{ marginLeft: 8 }}>
+                Retry now
+              </button>
+            ) : null}
           </div>
         ) : null}
 

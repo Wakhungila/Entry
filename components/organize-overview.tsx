@@ -13,6 +13,7 @@ import {
   Ticket,
 } from "lucide-react";
 import AuthGate from "@/components/auth-gate";
+import Pagination, { PAGE_SIZE } from "@/components/pagination";
 import { useAuth } from "@/components/auth-context";
 import { formatShortDate, formatTime, money } from "@/lib/format";
 import { errorMessage } from "@/lib/http";
@@ -26,6 +27,7 @@ export default function OrganizeOverview() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<OrgFilter>("all");
+  const [page, setPage] = useState(1);
 
   const load = useCallback(async () => {
     if (!user) {
@@ -49,6 +51,8 @@ export default function OrganizeOverview() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => { setPage(1); }, [filter]);
 
   const stats = useMemo(() => {
     return events.reduce(
@@ -217,8 +221,9 @@ export default function OrganizeOverview() {
                 </button>
               </div>
             ) : (
-              <div className="org-list">
-                {visible.map((event, index) => {
+              <>
+                <div className="org-list">
+                {visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((event, index) => {
                   const percent = event.capacity > 0 ? Math.min(100, Math.round((event.sold / event.capacity) * 100)) : 0;
                   const statusLabel = event.isPast ? "Past" : event.status === "published" ? "On sale" : "Draft";
                   const statusClass = event.isPast ? "status-past" : event.status === "published" ? "status-live" : "status-draft";
@@ -263,6 +268,8 @@ export default function OrganizeOverview() {
                   );
                 })}
               </div>
+              <Pagination page={page} total={visible.length} onChange={setPage} />
+              </>
             )}
           </>
         ) : null}
