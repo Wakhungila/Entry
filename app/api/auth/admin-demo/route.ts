@@ -23,10 +23,3 @@ export async function POST() {
   return response;
 }
 
-export async function GET() {
-  const result = await signIn();
-  if ("error" in result) return result.error;
-  const response = NextResponse.redirect(new URL("/admin", process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"));
-  attachSessionCookie(response, result.token);
-  return response;
-}

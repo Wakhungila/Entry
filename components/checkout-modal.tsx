@@ -267,26 +267,28 @@ export default function CheckoutModal({ open, onClose, event, lines, onOrderComp
               </div>
             </div>
                           {merchItems.length > 0 ? (
-                <div className="summary-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-                  <span style={{ fontWeight: 600 }}>Merch & add-ons</span>
-                  {merchItems.map((m) => (
-                    <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <span>
-                        {m.name} · {money(m.price_cents)}
-                      </span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={m.stock}
-                        value={merchQty[m.id] ?? 0}
-                        onChange={(e) => setMerchQty((q) => ({ ...q, [m.id]: Math.max(0, Math.min(m.stock, Number(e.target.value) || 0)) }))}
-                        style={{ width: 60 }}
-                      />
-                    </div>
-                  ))}
+                <div className="summary-row merch">
+                  <span className="merch-heading">Merch & add-ons</span>
+                  <div className="merch-list">
+                    {merchItems.map((m) => (
+                      <div className="merch-item" key={m.id}>
+                        <span>
+                          {m.name} · {money(m.price_cents)}
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={m.stock}
+                          value={merchQty[m.id] ?? 0}
+                          onChange={(e) => setMerchQty((q) => ({ ...q, [m.id]: Math.max(0, Math.min(m.stock, Number(e.target.value) || 0)) }))}
+                          className="merch-qty"
+                        />
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ) : null}
-              <div className="summary-row" style={{ alignItems: "center" }}>
+              <div className="summary-row donation-row">
                 <span>Donation / tip (optional)</span>
                 <input
                   type="number"
@@ -294,7 +296,7 @@ export default function CheckoutModal({ open, onClose, event, lines, onOrderComp
                   step="0.01"
                   value={donationCents / 100}
                   onChange={(e) => setDonationCents(Math.max(0, Math.round((Number(e.target.value) || 0) * 100)))}
-                  style={{ width: 100 }}
+                  className="donation-input"
                 />
               </div>
               <div className="summary-row total">

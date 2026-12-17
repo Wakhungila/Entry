@@ -253,6 +253,10 @@ export default function ManageEvent() {
   const [merchPrice, setMerchPrice] = useState("");
   const [merchStock, setMerchStock] = useState("");
   const [merchBusy, setMerchBusy] = useState(false);
+  const [compTierId, setCompTierId] = useState("");
+  const [compQty, setCompQty] = useState("1");
+  const [compName, setCompName] = useState("");
+  const [compBusy, setCompBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!user) {
@@ -286,6 +290,12 @@ export default function ManageEvent() {
   useEffect(() => {
     setVisibleCount(40);
   }, [query, guestFilter]);
+
+  useEffect(() => {
+    if (data && !compTierId && data.event.tiers.length > 0) {
+      setCompTierId(data.event.tiers[0].id);
+    }
+  }, [data, compTierId]);
 
   const checkIn = useCallback(
     async (code: string, source: "list" | "manual" | "camera" = "list"): Promise<CheckInResult> => {
@@ -404,6 +414,41 @@ export default function ManageEvent() {
     }
   }
 
+  async function issueComp() {
+    if (compBusy) return;
+    const quantity = Number(compQty);
+    if (!compTierId) {
+      toast("Choose a ticket type.", "error");
+      return;
+    }
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      toast("Choose a quantity of at least 1.", "error");
+      return;
+    }
+    setCompBusy(true);
+    try {
+      const response = await fetch(`/api/organizer/events/${eventId}/comp-tickets`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tierId: compTierId,
+          quantity,
+          attendeeName: compName.trim() || undefined,
+        }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, "Could not issue comp tickets."));
+      const data = (await response.json()) as { tickets: { id: string }[] };
+      toast(`Issued ${data.tickets.length} comp ticket${data.tickets.length === 1 ? "" : "s"}.`, "success");
+      setCompName("");
+      setCompQty("1");
+      await load();
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not issue comp tickets.", "error");
+    } finally {
+      setCompBusy(false);
+    }
+  }
+
   const counts = useMemo(() => {
     const attendees = data?.attendees ?? [];
     const checked = attendees.filter((attendee) => attendee.checkedInAt !== null).length;
@@ -468,6 +513,8 @@ export default function ManageEvent() {
   }
 
   const { event, attendees, stats } = data;
+  const compUsed = event.tiers.reduce((sum, tier) => sum + (tier.compSold ?? 0), 0);
+  const compRemaining = Math.max(0, 10 - compUsed);
   const isPast = event.isPast;
   const statusLabel = isPast
     ? "Past event"
@@ -573,6 +620,52 @@ export default function ManageEvent() {
               ))}
             </ul>
           ) : null}
+        </div>
+
+        <div className="panel reveal" style={{ marginTop: 16 }}>
+          <h3>Comp tickets</h3>
+          <p className="manage-meta" style={{ marginTop: 4 }}>
+            {compRemaining} of 10 comp tickets remaining for this event.
+          </p>
+          <div className="field-grid two" style={{ marginTop: 8 }}>
+            <label className="field">
+              <span>Ticket type</span>
+              <select value={compTierId} onChange={(e) => setCompTierId(e.target.value)}>
+                {event.tiers.map((tier) => (
+                  <option key={tier.id} value={tier.id}>
+                    {tier.name} · {money(tier.priceCents)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>Quantity</span>
+              <input
+                type="number"
+                min={1}
+                max={Math.max(1, compRemaining)}
+                value={compQty}
+                onChange={(e) => setCompQty(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>Attendee name (optional)</span>
+              <input
+                value={compName}
+                onChange={(e) => setCompName(e.target.value)}
+                placeholder="Comp guest"
+              />
+            </label>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => void issueComp()}
+            disabled={compBusy || compRemaining <= 0}
+            style={{ marginTop: 8 }}
+          >
+            {compBusy ? "Issuing…" : "Issue comp tickets"}
+          </button>
         </div>
 
         <div className="stat-grid reveal">

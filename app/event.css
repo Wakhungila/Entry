@@ -509,6 +509,41 @@
   letter-spacing: -0.02em;
 }
 
+.summary-row.merch {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.merch-heading {
+  font-weight: 600;
+}
+
+.summary-row.merch .merch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.merch-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.merch-qty {
+  width: 60px;
+}
+
+.donation-row {
+  align-items: center;
+}
+
+.donation-input {
+  width: 100px;
+}
+
 .limit-note {
   margin-top: 10px;
   font-size: 12px;
