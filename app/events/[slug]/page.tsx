@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import EventDetail from "@/components/event-detail";
+import EventReviews from "@/components/event-reviews";
 import { getEventDetailBySlug, getPublicEventSummaries } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -78,6 +79,9 @@ export default async function EventPage({ params }: PageProps) {
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
       <EventDetail event={event} related={related} />
+      <div className="container">
+        <EventReviews eventId={event.id} />
+      </div>
     </>
   );
 }

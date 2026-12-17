@@ -121,6 +121,8 @@ export default function Wallet() {
   const [tab, setTab] = useState<WalletTab>("upcoming");
   const [active, setActive] = useState<TicketView | null>(null);
   const [refundBusy, setRefundBusy] = useState<string | null>(null);
+  const [transferBusy, setTransferBusy] = useState<string | null>(null);
+  const [resaleBusy, setResaleBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!user) {
@@ -161,6 +163,48 @@ export default function Wallet() {
       window.alert(caught instanceof Error ? caught.message : "Could not request a refund.");
     } finally {
       setRefundBusy(null);
+    }
+  }
+
+  async function transferTicket(ticketId: string) {
+    if (transferBusy) return;
+    const toEmail = window.prompt("Transfer ticket to email:");
+    if (!toEmail) return;
+    setTransferBusy(ticketId);
+    try {
+      const response = await fetch(`/api/tickets/${ticketId}/transfer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ toEmail }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, "Could not transfer ticket."));
+      await load();
+      window.alert("Transfer requested.");
+    } catch (caught) {
+      window.alert(caught instanceof Error ? caught.message : "Could not transfer ticket.");
+    } finally {
+      setTransferBusy(null);
+    }
+  }
+
+  async function resellTicket(ticketId: string) {
+    if (resaleBusy) return;
+    const price = window.prompt("Resale price (major units):");
+    if (!price) return;
+    setResaleBusy(ticketId);
+    try {
+      const response = await fetch(`/api/tickets/${ticketId}/resale`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ priceCents: Math.round(Number(price) * 100) }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, "Could not list ticket."));
+      await load();
+      window.alert("Ticket listed for resale.");
+    } catch (caught) {
+      window.alert(caught instanceof Error ? caught.message : "Could not list ticket.");
+    } finally {
+      setResaleBusy(null);
     }
   }
 
@@ -349,6 +393,22 @@ export default function Wallet() {
                             onClick={() => setActive({ ticket, event })}
                           >
                             <QrCode size={16} /> Show QR
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => void transferTicket(ticket.id)}
+                            disabled={transferBusy === ticket.id}
+                          >
+                            Transfer
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => void resellTicket(ticket.id)}
+                            disabled={resaleBusy === ticket.id}
+                          >
+                            Resell
                           </button>
                         </div>
                       );

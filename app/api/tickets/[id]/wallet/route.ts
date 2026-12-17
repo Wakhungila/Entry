@@ -10,6 +10,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (!user) return jsonError("Sign in.", 401);
   const { id } = await params;
   const db = getDb();
+  const owner = db.prepare(
+    "SELECT o.user_id FROM tickets t JOIN orders o ON o.id = t.order_id WHERE t.id = ?",
+  ).get(id) as { user_id: string | null } | undefined;
+  if (!owner || owner.user_id !== user.id) return jsonError("You do not have access to this ticket.", 403);
   const row = db.prepare(
     "SELECT t.id, t.code, t.attendee_name, e.title, e.starts_at, e.venue, e.city, e.timezone FROM tickets t JOIN events e ON e.id = t.event_id WHERE t.id = ?",
   ).get(id) as
