@@ -59,12 +59,12 @@ export async function POST(request: Request) {
     const resolved: { tierId: string; tierName: string; quantity: number; priceCents: number }[] = [];
     for (const item of items.data) {
       const tier = db.prepare("SELECT * FROM tiers WHERE id = ? AND event_id = ?").get(item.tierId, eventId) as
-        | { id: string; name: string; price_cents: number; quantity: number; sold: number; bundle_size: number }
+        | { id: string; name: string; price_cents: number; quantity: number; sold: number; bundle_size: number; comp_sold: number }
         | undefined;
       if (!tier) throw new Error("One of the selected ticket types no longer exists.");
       const bundleSize = tier.bundle_size ?? 1;
       const capacity = tier.quantity * bundleSize;
-      const remaining = Math.max(0, Math.floor((capacity - tier.sold) / bundleSize));
+      const remaining = Math.max(0, Math.floor((capacity - tier.sold - (tier.comp_sold ?? 0)) / bundleSize));
       if (item.quantity > remaining) {
         throw new Error(remaining === 0 ? `${tier.name} is sold out.` : `Only ${remaining} ${tier.name} tickets left.`);
       }

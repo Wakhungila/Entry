@@ -56,6 +56,7 @@ type TierRow = {
   price_cents: number;
   quantity: number;
   sold: number;
+  comp_sold: number;
   sort_order: number;
   bundle_size: number;
 };
@@ -302,6 +303,8 @@ function initSchema(db: DatabaseSync) {
   ensureColumn(db, "tickets", "status", "TEXT NOT NULL DEFAULT 'active'");
   ensureColumn(db, "tickets", "refunded_at", "TEXT");
   ensureColumn(db, "tiers", "bundle_size", "INTEGER NOT NULL DEFAULT 1");
+  ensureColumn(db, "tiers", "comp_sold", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "tickets", "comp", "INTEGER NOT NULL DEFAULT 0");
   db.prepare("UPDATE orders SET payment_status = 'paid' WHERE payment_status IS NULL OR payment_status = ''").run();
   db.prepare("UPDATE tickets SET status = 'active' WHERE status IS NULL OR status = ''").run();
 
@@ -414,6 +417,14 @@ function initSchema(db: DatabaseSync) {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_fraud_created ON fraud_flags(created_at);
+    CREATE TABLE IF NOT EXISTS refund_requests (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL REFERENCES orders(id),
+      user_id TEXT,
+      reason TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS event_series (
       id TEXT PRIMARY KEY,
       organizer_id TEXT NOT NULL REFERENCES users(id),
@@ -949,7 +960,7 @@ function mapTiers(rows: TierRow[]): TicketTier[] {
   return rows.map((row) => {
     const bundleSize = row.bundle_size ?? 1;
     const capacity = row.quantity * bundleSize;
-    const remainingBundles = Math.max(0, Math.floor((capacity - row.sold) / bundleSize));
+    const remainingBundles = Math.max(0, Math.floor((capacity - row.sold - (row.comp_sold ?? 0)) / bundleSize));
     return {
       id: row.id,
       name: row.name,
@@ -957,6 +968,7 @@ function mapTiers(rows: TierRow[]): TicketTier[] {
       priceCents: row.price_cents,
       quantity: row.quantity,
       sold: row.sold,
+      compSold: row.comp_sold ?? 0,
       remaining: remainingBundles,
       sortOrder: row.sort_order,
       bundleSize,
@@ -1398,6 +1410,10 @@ export function createEvent(organizerId: string, input: EventInput): { id: strin
   const slug = `${base}-${randomBytes(2).toString("hex")}`;
   const now = new Date().toISOString();
 
+  if (input.seriesId) {
+    const series = db.prepare("SELECT id FROM event_series WHERE id = ? AND organizer_id = ?").get(input.seriesId, organizerId);
+    if (!series) throw new AppError("That series does not belong to you.", 403);
+  }
   db.exec("BEGIN IMMEDIATE");
   try {
     db.prepare(`
@@ -1433,6 +1449,10 @@ export function updateEvent(eventId: string, organizerId: string, input: EventIn
     | { id: string; slug: string }
     | undefined;
   if (!event) throw new AppError("Event not found.", 404);
+  if (input.seriesId) {
+    const series = db.prepare("SELECT id FROM event_series WHERE id = ? AND organizer_id = ?").get(input.seriesId, organizerId);
+    if (!series) throw new AppError("That series does not belong to you.", 403);
+  }
 
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -1625,6 +1645,69 @@ export function createOrder(
     } catch {
       // Transaction was already rolled back.
     }
+    throw error;
+  }
+}
+
+export function issueCompTickets(
+  organizerId: string,
+  eventId: string,
+  tierId: string,
+  quantity: number,
+  attendeeName: string,
+): { orderId: string; tickets: { id: string; code: string; attendeeName: string; tierName: string; checkedInAt: string | null }[] } {
+  const db = getDb();
+  const event = db.prepare("SELECT id, title, status FROM events WHERE id = ? AND organizer_id = ?").get(eventId, organizerId) as unknown as
+    | { id: string; title: string; status: string }
+    | undefined;
+  if (!event) throw new AppError("Event not found.", 404);
+  const tier = db.prepare("SELECT * FROM tiers WHERE id = ? AND event_id = ?").get(tierId, eventId) as unknown as TierRow | undefined;
+  if (!tier) throw new AppError("Ticket type not found.", 404);
+  if (quantity < 1 || quantity > 20) throw new AppError("Choose between 1 and 20 comp tickets.", 400);
+
+  const COMP_LIMIT = 10;
+  const existingComp = db.prepare("SELECT COALESCE(SUM(comp_sold),0) AS c FROM tiers WHERE event_id = ?").get(eventId) as unknown as { c: number };
+  if ((existingComp.c ?? 0) + quantity > COMP_LIMIT) {
+    throw new AppError(`Comp ticket limit reached. You can issue up to ${COMP_LIMIT} comp tickets per event.`, 409);
+  }
+
+  const bundleSize = tier.bundle_size ?? 1;
+  const capacity = tier.quantity * bundleSize;
+  const remaining = Math.max(0, Math.floor((capacity - tier.sold - (tier.comp_sold ?? 0)) / bundleSize));
+  if (quantity > remaining) {
+    throw new AppError(
+      remaining === 0 ? "No capacity left for comp tickets." : `Only ${remaining} comp ticket${remaining === 1 ? "" : "s"} can be issued.`,
+      409,
+    );
+  }
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const orderId = newId("ord");
+    const reference = `COMP-${newId("cmp").slice(0, 6)}`;
+    const createdAt = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO orders (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, payment_provider)
+      VALUES (?, ?, ?, ?, 0, 0, 0, 'paid', 'comp', ?, ?, ?, 'comp')
+    `).run(orderId, organizerId, eventId, reference, attendeeName, attendeeName, createdAt);
+
+    const insertTicket = db.prepare(`
+      INSERT INTO tickets (id, order_id, event_id, tier_id, code, attendee_name, checked_in_at, created_at, comp)
+      VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 1)
+    `);
+    const tickets: { id: string; code: string; attendeeName: string; tierName: string; checkedInAt: string | null }[] = [];
+    const admissions = quantity * bundleSize;
+    for (let i = 0; i < admissions; i += 1) {
+      const ticketId = newId("tkt");
+      const code = newTicketCode();
+      insertTicket.run(ticketId, orderId, eventId, tier.id, code, attendeeName, createdAt);
+      tickets.push({ id: ticketId, code, attendeeName, tierName: tier.name, checkedInAt: null });
+    }
+    db.prepare("UPDATE tiers SET comp_sold = comp_sold + ? WHERE id = ?").run(quantity * bundleSize, tier.id);
+    db.exec("COMMIT");
+    return { orderId, tickets };
+  } catch (error) {
+    try { db.exec("ROLLBACK"); } catch {}
     throw error;
   }
 }

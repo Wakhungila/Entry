@@ -187,6 +187,7 @@ export type TicketTier = {
   priceCents: number;
   quantity: number;
   sold: number;
+  compSold: number;
   remaining: number;
   sortOrder: number;
   bundleSize: number;
