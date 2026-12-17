@@ -1629,8 +1629,8 @@ export function applyRefund(
   ticketIds: string[] = [],
 ): { orderId: string; refundedCents: number; status: string } {
   const db = getDb();
-  const order = db.prepare("SELECT id, total_cents, refunded_cents, status FROM orders WHERE id = ?").get(orderId) as unknown as
-    | { id: string; total_cents: number; refunded_cents: number; status: string }
+  const order = db.prepare("SELECT id, event_id, total_cents, refunded_cents, status FROM orders WHERE id = ?").get(orderId) as unknown as
+    | { id: string; event_id: string; total_cents: number; refunded_cents: number; status: string }
     | undefined;
   if (!order) throw new AppError("Order not found.", 404);
   const newRefunded = (order.refunded_cents ?? 0) + amountCents;
@@ -1660,6 +1660,12 @@ export function applyRefund(
     try { db.exec("ROLLBACK"); } catch {}
     throw e;
   }
+  try {
+    const ev = db.prepare("SELECT title FROM events WHERE id = ?").get(order.event_id) as { title: string } | undefined;
+    if (ev) {
+      import("@/lib/waitlist").then(({ notifyWaitlist }) => void notifyWaitlist(order.event_id, ev.title)).catch(() => {});
+    }
+  } catch {}
   return { orderId, refundedCents: newRefunded, status };
 }
 

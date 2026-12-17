@@ -7,7 +7,7 @@ export function emailConfigured(): boolean {
   return Boolean(SENDY_API_KEY);
 }
 
-async function sendEmail(params: { to: string; subject: string; html: string; attachments?: { filename: string; content: string }[] }) {
+export async function sendEmail(params: { to: string; subject: string; html: string; attachments?: { filename: string; content: string }[] }) {
   if (!SENDY_API_KEY) {
     console.log("[email] not configured; skipping email to", params.to);
     const id = logDelivery({ channel: "email", recipient: params.to, subject: params.subject, status: "skipped" });

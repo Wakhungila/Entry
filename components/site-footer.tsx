@@ -26,10 +26,10 @@ export default function SiteFooter() {
               <Link href="/organize/new">Create an event</Link>
             </div>
             <div className="footer-col">
-              <h4>Good to know</h4>
-              <span>Checkout is in test mode</span>
-              <span>5% service fee, shown upfront</span>
-              <span>New York City · 2026</span>
+              <h4>Legal</h4>
+              <Link href="/terms">Terms &amp; conditions</Link>
+              <Link href="/privacy">Privacy policy</Link>
+              <Link href="/data-protection">Data protection</Link>
             </div>
           </div>
         </div>

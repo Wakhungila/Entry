@@ -19,7 +19,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   try {
     const db = getDb();
     const order = db.prepare(
-      "SELECT o.id, o.event_id, o.total_cents, o.refunded_cents, o.paystack_reference, o.buyer_email, o.buyer_name, e.organizer_id, e.title FROM orders o JOIN events e ON e.id = o.event_id WHERE o.id = ?",
+      "SELECT o.id, o.event_id, o.total_cents, o.refunded_cents, o.paystack_reference, o.buyer_email, o.buyer_name, e.organizer_id, e.title, e.starts_at FROM orders o JOIN events e ON e.id = o.event_id WHERE o.id = ?",
     ).get(id) as
       | {
           id: string;
@@ -31,6 +31,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           buyer_name: string;
           organizer_id: string;
           title: string;
+          starts_at: string;
         }
       | undefined;
     if (!order) return jsonError("Order not found.", 404);
@@ -40,6 +41,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (!isAdmin && !isOwner) return jsonError("You do not have access.", 403);
 
     const remaining = order.total_cents - (order.refunded_cents ?? 0);
+    // Refund policy: no refunds within 24h of event start unless admin.
+    const hoursUntil = (new Date(order.starts_at).getTime() - Date.now()) / 3600000;
+    if (!isAdmin && hoursUntil < 24) return jsonError("Refunds are not available within 24 hours of the event.", 400);
     const refundAmount = amountCents && amountCents > 0 ? Math.min(amountCents, remaining) : remaining;
     if (refundAmount <= 0) return jsonError("Nothing left to refund.", 400);
 

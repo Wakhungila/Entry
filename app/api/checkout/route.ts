@@ -30,6 +30,14 @@ export async function POST(request: Request) {
   const buyerName = typeof body.buyerName === "string" ? body.buyerName.trim() : "";
   if (buyerName.length < 2 || buyerName.length > 80) return jsonError("Enter the ticket holder's full name.");
   const buyerEmail = typeof body.buyerEmail === "string" ? body.buyerEmail.trim().toLowerCase() : "";
+  // Basic fraud velocity check
+  try {
+    const db = getDb();
+    const recent = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE buyer_email = ? AND created_at > datetime('now','-1 hour')").get(buyerEmail) as { c: number };
+    if (recent.c > 10) {
+      db.prepare("INSERT INTO fraud_flags (id, user_id, reason, created_at) VALUES (?, ?, ?, ?)").run(`ff_${Date.now()}`, user?.id ?? null, "high_velocity_checkout", new Date().toISOString());
+    }
+  } catch {}
   if (!validateEmail(buyerEmail)) return jsonError("Enter a valid email address.");
   const emailBlock = findEmailBlock(buyerEmail);
   if (emailBlock) return jsonError("Tickets cannot be sent to this email address.", 403);
