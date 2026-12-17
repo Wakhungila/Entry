@@ -2348,12 +2348,15 @@ export function purchaseResaleListing(
   buyerEmail: string,
   expectedPriceCents?: number,
 ) {
+  if (!listingId) throw new AppError("Listing id is required.", 400);
+  if (!buyerId || !buyerName || !buyerEmail) throw new AppError("Buyer details are required.", 400);
   const db = getDb();
   const listing = db.prepare(
     "SELECT id, ticket_id, seller_id, price_cents, status FROM resale_listings WHERE id = ?",
   ).get(listingId) as { id: string; ticket_id: string; seller_id: string; price_cents: number; status: string } | undefined;
   if (!listing) throw new AppError("Listing not found.", 404);
   if (listing.status !== "open") throw new AppError("Listing is not available.", 409);
+  if (listing.seller_id === buyerId) throw new AppError("You cannot buy your own listing.", 409);
   if (expectedPriceCents != null && expectedPriceCents !== listing.price_cents) {
     throw new AppError("Price has changed. Please refresh.", 409);
   }

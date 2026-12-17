@@ -80,7 +80,8 @@ describe("resale purchase", () => {
       `rl_${Date.now()}`, ticketId, "u_maya", 1000, new Date().toISOString(),
     );
     const listingId = (db.prepare("SELECT id FROM resale_listings WHERE ticket_id = ?").get(ticketId) as { id: string }).id;
-    const res = purchaseResaleListing(listingId, "u_maya", "Maya", "maya@entry.demo", 1000);
+    const buyer = db.prepare("SELECT id, name, email FROM users WHERE email = 'admin@entry.demo'").get() as { id: string; name: string; email: string };
+    const res = purchaseResaleListing(listingId, buyer.id, buyer.name, buyer.email, 1000);
     expect(res.priceCents).toBe(1000);
     const payout = db.prepare("SELECT amount_cents FROM payouts WHERE reference = ?").get(res.reference) as { amount_cents: number };
     expect(payout.amount_cents).toBe(1000);
