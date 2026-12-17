@@ -3,6 +3,7 @@ import { handleRouteError, jsonError, readJsonBody } from "@/lib/api";
 import { getSessionUser } from "@/lib/auth";
 import { describeBlock, findEmailBlock, findUserBlock } from "@/lib/access";
 import { createOrder } from "@/lib/db";
+import { paystackConfigured } from "@/lib/paystack";
 import { validateCheckoutItems, validateEmail } from "@/lib/validate";
 
 export const runtime = "nodejs";
@@ -10,6 +11,7 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return jsonError("Sign in to complete your order.", 401);
+  if (paystackConfigured()) return jsonError("Use the payment checkout flow.", 403);
 
   const userBlock = findUserBlock(user.id, user.email);
   if (userBlock) return jsonError(describeBlock(userBlock), 403);
