@@ -1704,3 +1704,52 @@ html.dark .admin-table td, html[data-theme="dark"] .admin-table td {
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
+
+/* Print styles for legal pages ------------------------------------------- */
+@media print {
+  @page {
+    margin: 18mm 16mm;
+  }
+  html, body {
+    background: #fff !important;
+    color: #111 !important;
+  }
+  .site-header,
+  .site-footer,
+  .skip-link,
+  .no-print,
+  .print-save-btn {
+    display: none !important;
+  }
+  .site-main {
+    min-height: 0 !important;
+  }
+  .container {
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .legal-doc {
+    background: #fff !important;
+    color: #111 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .legal-doc h1,
+  .legal-doc h2,
+  .legal-doc h3 {
+    color: #111 !important;
+    page-break-after: avoid;
+  }
+  .legal-doc p {
+    color: #111 !important;
+    orphans: 3;
+    widows: 3;
+  }
+  a {
+    color: #111 !important;
+    text-decoration: none !important;
+  }
+}

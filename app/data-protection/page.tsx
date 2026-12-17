@@ -3,7 +3,7 @@ import DownloadPdfButton from "@/components/download-pdf-button";
 export default function DataProtectionPage() {
   return (
     <main className="container" style={{ padding: "2rem 1rem", maxWidth: 820 }}>
-      <div style={{ background: "#fff", color: "#111", padding: "2rem", borderRadius: 12, boxShadow: "0 2px 12px rgba(0,0,0,0.08)" }}>
+      <div className="legal-doc" style={{ background: "#fff", color: "#111", padding: "2rem", borderRadius: 12, boxShadow: "0 2px 12px rgba(0,0,0,0.08)" }}>
       <h1>Data protection policy</h1>
       <p><strong>Effective Date:</strong> December 17, 2026</p>
       <p><strong>Last Updated:</strong> December 17, 2026</p>
