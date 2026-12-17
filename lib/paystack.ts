@@ -46,7 +46,7 @@ export async function initializeTransaction(params: {
     body: JSON.stringify({
       email: params.email,
       amount: params.amountCents,
-      currency: params.currency ?? "USD",
+      currency: params.currency ?? "KES",
       reference: params.reference,
       callback_url: params.callbackUrl,
       metadata: params.metadata,

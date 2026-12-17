@@ -115,6 +115,14 @@ export function validateEventInput(raw: unknown): ValidationResult<EventInput> {
   const status = raw.status === "published" ? "published" : raw.status === "draft" ? "draft" : null;
   if (!status) return { ok: false, error: "Choose draft or published." };
 
+  let seriesId: string | null = null;
+  if (raw.seriesId !== undefined && raw.seriesId !== null && raw.seriesId !== "") {
+    if (typeof raw.seriesId !== "string") {
+      return { ok: false, error: "Series selection is not valid." };
+    }
+    seriesId = raw.seriesId.trim() || null;
+  }
+
   const rawTiers = Array.isArray(raw.tiers) ? raw.tiers : [];
   if (rawTiers.length < 1 || rawTiers.length > 8) {
     return { ok: false, error: "Add between 1 and 8 ticket types." };
@@ -194,6 +202,7 @@ export function validateEventInput(raw: unknown): ValidationResult<EventInput> {
       accent,
       lineup,
       status,
+      seriesId,
       tiers,
     },
   };

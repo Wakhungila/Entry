@@ -42,5 +42,42 @@ export default async function EventPage({ params }: PageProps) {
   const others = all.filter((item) => item.category !== event.category);
   const related = [...sameCategory, ...others].slice(0, 3);
 
-  return <EventDetail event={event} related={related} />;
+  const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? "";
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Event",
+    name: event.title,
+    description: event.tagline,
+    startDate: event.startsAt,
+    endDate: event.endsAt,
+    eventStatus: "https://schema.org/EventScheduled",
+    eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
+    location: {
+      "@type": "Place",
+      name: event.venue,
+      address: {
+        "@type": "PostalAddress",
+        streetAddress: event.address,
+        addressLocality: event.city,
+        addressRegion: event.state,
+      },
+    },
+    image: event.coverUrl,
+    url: `${baseUrl}/events/${slug}`,
+    offers: event.tiers.map((tier) => ({
+      "@type": "Offer",
+      name: tier.name,
+      price: (tier.priceCents / 100).toFixed(2),
+      priceCurrency: "KES",
+      availability: tier.remaining > 0 ? "https://schema.org/InStock" : "https://schema.org/SoldOut",
+      url: `${baseUrl}/events/${slug}`,
+    })),
+  };
+
+  return (
+    <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      <EventDetail event={event} related={related} />
+    </>
+  );
 }

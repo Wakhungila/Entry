@@ -41,6 +41,7 @@ type EventRow = {
   status: string;
   featured: number;
   sales_paused: number;
+  series_id: string | null;
   lineup: string | null;
   created_at: string;
   organizer_name?: string;
@@ -187,6 +188,7 @@ function initSchema(db: DatabaseSync) {
       status TEXT NOT NULL DEFAULT 'draft',
       featured INTEGER NOT NULL DEFAULT 0,
       sales_paused INTEGER NOT NULL DEFAULT 0,
+      series_id TEXT REFERENCES event_series(id),
       lineup TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL
     );
@@ -287,6 +289,7 @@ function initSchema(db: DatabaseSync) {
   ensureColumn(db, "users", "paystack_subaccount_code", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "users", "kyc_status", "TEXT NOT NULL DEFAULT 'pending'");
   ensureColumn(db, "events", "sales_paused", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "events", "series_id", "TEXT");
   ensureColumn(db, "tickets", "checked_in_by", "TEXT");
   ensureColumn(db, "tickets", "checkin_method", "TEXT");
   ensureColumn(db, "tickets", "checkin_device_id", "TEXT");
@@ -993,6 +996,7 @@ function mapSummary(row: EventRow, tiers: TicketTier[]): EventSummary {
     accent: row.accent,
     status: row.status,
     featured: Boolean(row.featured),
+    seriesId: row.series_id ?? null,
     organizerName: row.organizer_name ?? "",
     minPriceCents,
     capacity,
@@ -1399,13 +1403,13 @@ export function createEvent(organizerId: string, input: EventInput): { id: strin
     db.prepare(`
       INSERT INTO events
         (id, slug, organizer_id, title, category, tagline, description, starts_at, ends_at, doors_at, timezone,
-         venue, address, city, state, cover_url, accent, status, featured, lineup, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+         venue, address, city, state, cover_url, accent, status, featured, series_id, lineup, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
     `).run(
       id, slug, organizerId, input.title, input.category, input.tagline, input.description,
       input.startsAt, input.endsAt, input.doorsAt ?? null, input.timezone ?? "America/New_York",
       input.venue, input.address, input.city, input.state, input.coverUrl, input.accent,
-      input.status, JSON.stringify(input.lineup), now,
+      input.status, input.seriesId ?? null, JSON.stringify(input.lineup), now,
     );
     const insertTier = db.prepare(`
       INSERT INTO tiers (id, event_id, name, description, price_cents, quantity, sold, sort_order, bundle_size)
@@ -1435,12 +1439,14 @@ export function updateEvent(eventId: string, organizerId: string, input: EventIn
     db.prepare(`
       UPDATE events SET
         title = ?, category = ?, tagline = ?, description = ?, starts_at = ?, ends_at = ?, doors_at = ?,
-        timezone = ?, venue = ?, address = ?, city = ?, state = ?, cover_url = ?, accent = ?, status = ?, lineup = ?
+        timezone = ?, venue = ?, address = ?, city = ?, state = ?, cover_url = ?, accent = ?, status = ?,
+        series_id = ?, lineup = ?
       WHERE id = ? AND organizer_id = ?
     `).run(
       input.title, input.category, input.tagline, input.description, input.startsAt, input.endsAt,
       input.doorsAt ?? null, input.timezone ?? "America/New_York", input.venue, input.address, input.city,
-      input.state, input.coverUrl, input.accent, input.status, JSON.stringify(input.lineup),
+      input.state, input.coverUrl, input.accent, input.status,
+      input.seriesId ?? null, JSON.stringify(input.lineup),
       eventId, organizerId,
     );
 

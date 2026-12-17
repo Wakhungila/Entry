@@ -209,6 +209,7 @@ export type EventSummary = {
   accent: string;
   status: string;
   featured: boolean;
+  seriesId?: string | null;
   organizerName: string;
   minPriceCents: number;
   capacity: number;
@@ -256,6 +257,7 @@ export type EventInput = {
   accent: string;
   lineup: string[];
   status: "draft" | "published";
+  seriesId?: string | null;
   tiers: EventInputTier[];
 };
 

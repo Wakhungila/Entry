@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -226,6 +226,22 @@ export default function EventForm({ mode, initial }: EventFormProps) {
   );
   const [error, setError] = useState("");
   const [savingAction, setSavingAction] = useState<"published" | "draft" | null>(null);
+  const [seriesId, setSeriesId] = useState<string>(initial?.seriesId ?? "");
+  const [seriesList, setSeriesList] = useState<{ id: string; title: string }[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/organizer/series", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!active) return;
+        setSeriesList((d.series ?? []).map((s: { id: string; title: string }) => ({ id: s.id, title: s.title })));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const wasPublished = initial?.status === "published";
   const timeZone = defaults.timeZone;
@@ -356,6 +372,7 @@ export default function EventForm({ mode, initial }: EventFormProps) {
       accent,
       lineup: lineupItems,
       status,
+      seriesId: seriesId || null,
       tiers: parsedTiers,
     };
   }
@@ -494,6 +511,18 @@ export default function EventForm({ mode, initial }: EventFormProps) {
                 placeholder={"What happens, who it is for, and what people should bring.\n\nLeave a blank line between paragraphs."}
                 maxLength={5000}
               />
+            </label>
+
+            <label className="field">
+              <span>Series (optional)</span>
+              <select value={seriesId} onChange={(e) => setSeriesId(e.target.value)}>
+                <option value="">No series</option>
+                {seriesList.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title}
+                  </option>
+                ))}
+              </select>
             </label>
 
             <label className="field">
@@ -637,7 +666,7 @@ export default function EventForm({ mode, initial }: EventFormProps) {
                       />
                     </label>
                     <label className="field">
-                      <span>Price (USD)</span>
+                      <span>Price (KES)</span>
                       <input
                         type="text"
                         inputMode="decimal"
