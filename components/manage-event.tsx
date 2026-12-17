@@ -248,6 +248,11 @@ export default function ManageEvent() {
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
   const [salesBusy, setSalesBusy] = useState(false);
+  const [merchItems, setMerchItems] = useState<{ id: string; name: string; price_cents: number; stock: number }[]>([]);
+  const [merchName, setMerchName] = useState("");
+  const [merchPrice, setMerchPrice] = useState("");
+  const [merchStock, setMerchStock] = useState("");
+  const [merchBusy, setMerchBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!user) {
@@ -262,6 +267,11 @@ export default function ManageEvent() {
       if (!response.ok) throw new Error(await errorMessage(response, "Could not load this event."));
       const payload = (await response.json()) as ManageData;
       setData(payload);
+      const merchRes = await fetch(`/api/organizer/events/${eventId}/merch`, { cache: "no-store" });
+      if (merchRes.ok) {
+        const merchPayload = (await merchRes.json()) as { items: typeof merchItems };
+        setMerchItems(merchPayload.items ?? []);
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not load this event.");
     } finally {
@@ -344,6 +354,53 @@ export default function ManageEvent() {
       toast(caught instanceof Error ? caught.message : "Could not update ticket sales.", "error");
     } finally {
       setSalesBusy(false);
+    }
+  }
+
+  async function addMerch() {
+    if (merchBusy) return;
+    const price = Math.round(Number(merchPrice) * 100);
+    const stock = Number(merchStock);
+    if (merchName.trim().length < 2) {
+      toast("Enter a merch name.", "error");
+      return;
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      toast("Enter a valid price.", "error");
+      return;
+    }
+    if (!Number.isInteger(stock) || stock < 0) {
+      toast("Enter a valid stock count.", "error");
+      return;
+    }
+    setMerchBusy(true);
+    try {
+      const response = await fetch(`/api/organizer/events/${eventId}/merch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: merchName.trim(), priceCents: price, stock }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, "Could not add merch."));
+      setMerchName("");
+      setMerchPrice("");
+      setMerchStock("");
+      const merchRes = await fetch(`/api/organizer/events/${eventId}/merch`, { cache: "no-store" });
+      if (merchRes.ok) setMerchItems(((await merchRes.json()) as { items: typeof merchItems }).items ?? []);
+      toast("Merch added.", "success");
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not add merch.", "error");
+    } finally {
+      setMerchBusy(false);
+    }
+  }
+
+  async function deleteMerch(id: string) {
+    try {
+      await fetch(`/api/organizer/events/${eventId}/merch/${id}`, { method: "DELETE" });
+      setMerchItems((current) => current.filter((m) => m.id !== id));
+      toast("Merch removed.", "success");
+    } catch {
+      toast("Could not remove merch.", "error");
     }
   }
 
@@ -481,6 +538,41 @@ export default function ManageEvent() {
               <Pencil size={16} /> Edit event
             </Link>
           </div>
+        </div>
+
+        <div className="panel reveal" style={{ marginTop: 16 }}>
+          <h3>Merch &amp; add-ons</h3>
+          <div className="field-grid two" style={{ marginTop: 8 }}>
+            <label className="field">
+              <span>Name</span>
+              <input value={merchName} onChange={(e) => setMerchName(e.target.value)} placeholder="T-shirt" />
+            </label>
+            <label className="field">
+              <span>Price (major units)</span>
+              <input value={merchPrice} onChange={(e) => setMerchPrice(e.target.value)} placeholder="25" />
+            </label>
+            <label className="field">
+              <span>Stock</span>
+              <input value={merchStock} onChange={(e) => setMerchStock(e.target.value)} placeholder="20" />
+            </label>
+          </div>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => void addMerch()} disabled={merchBusy} style={{ marginTop: 8 }}>
+            {merchBusy ? "Adding…" : "Add merch"}
+          </button>
+          {merchItems.length > 0 ? (
+            <ul style={{ marginTop: 12, listStyle: "none", padding: 0 }}>
+              {merchItems.map((m) => (
+                <li key={m.id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0" }}>
+                  <span>
+                    {m.name} · {money(m.price_cents)} · stock {m.stock}
+                  </span>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => void deleteMerch(m.id)}>
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </div>
 
         <div className="stat-grid reveal">

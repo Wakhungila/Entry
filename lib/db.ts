@@ -417,6 +417,25 @@ function initSchema(db: DatabaseSync) {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_fraud_created ON fraud_flags(created_at);
+    CREATE TABLE IF NOT EXISTS merch_items (
+      id TEXT PRIMARY KEY,
+      event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      price_cents INTEGER NOT NULL DEFAULT 0,
+      stock INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS order_addons (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      merch_item_id TEXT,
+      name TEXT NOT NULL,
+      quantity INTEGER NOT NULL DEFAULT 1,
+      unit_price_cents INTEGER NOT NULL DEFAULT 0,
+      total_cents INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS refund_requests (
       id TEXT PRIMARY KEY,
       order_id TEXT NOT NULL REFERENCES orders(id),
@@ -1545,6 +1564,7 @@ export function createOrder(
   eventId: string,
   items: CheckoutItem[],
   payment?: { reference?: string; provider?: string },
+  extras?: { addons?: { merchItemId?: string; name: string; quantity: number; unitPriceCents: number }[]; donationCents?: number },
 ): OrderConfirmation {
   const db = getDb();
   const event = db.prepare("SELECT id, title, status, sales_paused, ends_at FROM events WHERE id = ?").get(eventId) as unknown as
@@ -1588,8 +1608,20 @@ export function createOrder(
       resolvedItems.push({ tier, quantity: item.quantity });
     }
 
-    const feeCents = feeFor(subtotal);
-    const totalCents = subtotal + feeCents;
+    const addons = extras?.addons ?? [];
+    const donationCents = extras?.donationCents ?? 0;
+    let merchSubtotal = 0;
+    for (const a of addons) {
+      if (a.merchItemId) {
+        const item = db.prepare("SELECT id, stock, price_cents FROM merch_items WHERE id = ? AND event_id = ?").get(a.merchItemId, eventId) as { id: string; stock: number; price_cents: number } | undefined;
+        if (!item) throw new AppError("A selected merch item no longer exists.", 409);
+        if (a.quantity > item.stock) throw new AppError("Not enough stock for a selected merch item.", 409);
+      }
+      merchSubtotal += a.unitPriceCents * a.quantity;
+    }
+    const combinedSubtotal = subtotal + merchSubtotal + donationCents;
+    const feeCents = feeFor(subtotal + merchSubtotal);
+    const totalCents = subtotal + merchSubtotal + donationCents + feeCents;
     const orderId = newId("ord");
     const reference = newOrderReference();
     const createdAt = new Date().toISOString();
@@ -1635,6 +1667,20 @@ export function createOrder(
         tickets.push({ id: ticketId, code, attendeeName: buyerName, tierName: tier.name, checkedInAt: null });
       }
       db.prepare("UPDATE tiers SET sold = sold + ? WHERE id = ?").run(quantity * bundleSize, tier.id);
+    }
+
+    const insertAddon = db.prepare(`
+      INSERT INTO order_addons (id, order_id, kind, merch_item_id, name, quantity, unit_price_cents, total_cents, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const a of addons) {
+      insertAddon.run(newId("add"), orderId, "merch", a.merchItemId ?? null, a.name, a.quantity, a.unitPriceCents, a.unitPriceCents * a.quantity, createdAt);
+      if (a.merchItemId) {
+        db.prepare("UPDATE merch_items SET stock = stock - ? WHERE id = ?").run(a.quantity, a.merchItemId);
+      }
+    }
+    if (donationCents > 0) {
+      insertAddon.run(newId("add"), orderId, "donation", null, "Donation / tip", 1, donationCents, donationCents, createdAt);
     }
 
     db.exec("COMMIT");

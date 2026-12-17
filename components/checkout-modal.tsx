@@ -64,10 +64,14 @@ export default function CheckoutModal({ open, onClose, event, lines, onOrderComp
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [order, setOrder] = useState<OrderConfirmation | null>(null);
+  const [merchItems, setMerchItems] = useState<{ id: string; name: string; price_cents: number; stock: number }[]>([]);
+  const [merchQty, setMerchQty] = useState<Record<string, number>>({});
+  const [donationCents, setDonationCents] = useState(0);
 
   const subtotal = lines.reduce((sum, line) => sum + line.tier.priceCents * line.quantity, 0);
-  const fee = feeFor(subtotal);
-  const total = subtotal + fee;
+  const merchSubtotal = merchItems.reduce((sum, m) => sum + m.price_cents * (merchQty[m.id] ?? 0), 0);
+  const fee = feeFor(subtotal + merchSubtotal);
+  const total = subtotal + merchSubtotal + donationCents + fee;
   const ticketCount = lines.reduce((sum, line) => sum + line.quantity, 0);
 
   useEffect(() => {
@@ -77,6 +81,14 @@ export default function CheckoutModal({ open, onClose, event, lines, onOrderComp
     setError("");
     setBusy(false);
     setOrder(null);
+    setMerchQty({});
+    setDonationCents(0);
+    if (open) {
+      fetch(`/api/events/${event.id}/merch`)
+        .then((r) => r.json())
+        .then((d) => setMerchItems(d.items ?? []))
+        .catch(() => setMerchItems([]));
+    }
     // Only reset when the dialog opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -143,6 +155,10 @@ export default function CheckoutModal({ open, onClose, event, lines, onOrderComp
           buyerName: buyerName.trim(),
           buyerEmail: buyerEmail.trim(),
           items: lines.map((line) => ({ tierId: line.tier.id, quantity: line.quantity })),
+          merch: merchItems
+            .filter((m) => (merchQty[m.id] ?? 0) > 0)
+            .map((m) => ({ merchItemId: m.id, quantity: merchQty[m.id] })),
+          donationCents,
         }),
       });
       if (paymentResponse.status === 401) {
@@ -165,6 +181,10 @@ export default function CheckoutModal({ open, onClose, event, lines, onOrderComp
           buyerName: buyerName.trim(),
           buyerEmail: buyerEmail.trim(),
           items: lines.map((line) => ({ tierId: line.tier.id, quantity: line.quantity })),
+          merch: merchItems
+            .filter((m) => (merchQty[m.id] ?? 0) > 0)
+            .map((m) => ({ merchItemId: m.id, quantity: merchQty[m.id] })),
+          donationCents,
         }),
       });
       if (response.status === 401) {
@@ -246,10 +266,41 @@ export default function CheckoutModal({ open, onClose, event, lines, onOrderComp
                 <span>{money(fee)}</span>
               </div>
             </div>
-            <div className="summary-row total">
-              <span>Total</span>
-              <span>{money(total)}</span>
-            </div>
+                          {merchItems.length > 0 ? (
+                <div className="summary-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+                  <span style={{ fontWeight: 600 }}>Merch & add-ons</span>
+                  {merchItems.map((m) => (
+                    <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span>
+                        {m.name} · {money(m.price_cents)}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={m.stock}
+                        value={merchQty[m.id] ?? 0}
+                        onChange={(e) => setMerchQty((q) => ({ ...q, [m.id]: Math.max(0, Math.min(m.stock, Number(e.target.value) || 0)) }))}
+                        style={{ width: 60 }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              <div className="summary-row" style={{ alignItems: "center" }}>
+                <span>Donation / tip (optional)</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={100}
+                  value={donationCents}
+                  onChange={(e) => setDonationCents(Math.max(0, Number(e.target.value) || 0))}
+                  style={{ width: 100 }}
+                />
+              </div>
+              <div className="summary-row total">
+                <span>Total</span>
+                <span>{money(total)}</span>
+              </div>
           </div>
 
           <div className="test-notice">

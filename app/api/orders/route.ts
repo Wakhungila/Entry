@@ -30,8 +30,24 @@ export async function POST(request: Request) {
   const items = validateCheckoutItems(body.items);
   if (!items.ok) return jsonError(items.error);
 
+  const merchSelections = Array.isArray(body.merch) ? body.merch : [];
+  const donationCents = typeof body.donationCents === "number" && body.donationCents >= 0 ? Math.round(body.donationCents) : 0;
+  const db = (await import("@/lib/db")).getDb();
+  const addons: { merchItemId?: string; name: string; quantity: number; unitPriceCents: number }[] = [];
+  for (const sel of merchSelections) {
+    if (!sel || typeof sel !== "object") continue;
+    const merchItemId = typeof sel.merchItemId === "string" ? sel.merchItemId : "";
+    const quantity = typeof sel.quantity === "number" ? sel.quantity : Number(sel.quantity);
+    if (!merchItemId || !Number.isInteger(quantity) || quantity < 1) continue;
+    const m = db.prepare("SELECT id, name, price_cents, stock FROM merch_items WHERE id = ? AND event_id = ?").get(merchItemId, eventId) as
+      | { id: string; name: string; price_cents: number; stock: number }
+      | undefined;
+    if (!m) continue;
+    addons.push({ merchItemId: m.id, name: m.name, quantity, unitPriceCents: m.price_cents });
+  }
+
   try {
-    const order = createOrder(user.id, buyerName, buyerEmail, eventId, items.data);
+    const order = createOrder(user.id, buyerName, buyerEmail, eventId, items.data, undefined, { addons, donationCents });
     return NextResponse.json({ order }, { status: 201 });
   } catch (error) {
     return handleRouteError(error);

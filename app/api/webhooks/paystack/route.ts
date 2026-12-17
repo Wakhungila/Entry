@@ -55,6 +55,8 @@ export async function POST(request: Request) {
     const buyerName = String(metadata.buyerName ?? "");
     const buyerEmail = String(metadata.buyerEmail ?? "");
     const items = Array.isArray(metadata.items) ? (metadata.items as { tierId: string; quantity: number }[]) : [];
+    const merch = Array.isArray(metadata.merch) ? (metadata.merch as { merchItemId: string; name: string; quantity: number; unitPriceCents: number }[]) : [];
+    const donationCents = Number(metadata.donationCents ?? 0);
     // Amount check against DB tiers.
     let expectedTotal = 0;
     try {
@@ -64,8 +66,12 @@ export async function POST(request: Request) {
         const tier = db.prepare("SELECT price_cents FROM tiers WHERE id = ?").get(it.tierId) as { price_cents: number } | undefined;
         if (tier) expectedTotal += tier.price_cents * it.quantity;
       }
+      for (const m of merch) {
+        expectedTotal += (m.unitPriceCents ?? 0) * (m.quantity ?? 0);
+      }
+      expectedTotal += donationCents;
       const { feeFor } = await import("@/lib/format");
-      expectedTotal += feeFor(expectedTotal);
+      expectedTotal += feeFor(expectedTotal - donationCents);
     } catch {
       expectedTotal = 0;
     }
@@ -83,6 +89,10 @@ export async function POST(request: Request) {
           eventId,
           items.map((i) => ({ tierId: i.tierId, quantity: i.quantity })),
           { reference, provider: "paystack" },
+          {
+            addons: merch.map((m) => ({ merchItemId: m.merchItemId, name: m.name, quantity: m.quantity, unitPriceCents: m.unitPriceCents })),
+            donationCents,
+          },
         );
         const promoCode = metadata.promoCode ? String(metadata.promoCode) : null;
         const discountCents = Number(metadata.discountCents ?? 0);

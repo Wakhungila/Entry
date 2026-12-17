@@ -45,6 +45,8 @@ export async function POST(request: Request) {
   const items = validateCheckoutItems(body.items);
   if (!items.ok) return jsonError(items.error);
   const promoCode = typeof body.promoCode === "string" ? body.promoCode.trim() : "";
+  const merchSelections = Array.isArray(body.merch) ? body.merch : [];
+  const donationCents = typeof body.donationCents === "number" && body.donationCents >= 0 ? Math.round(body.donationCents) : 0;
 
   try {
     const db = getDb();
@@ -74,7 +76,23 @@ export async function POST(request: Request) {
     if (subtotal > 0 && !isPhoneVerified(user.id)) {
       return jsonError("Verify your phone number before buying paid tickets.", 403);
     }
-    const feeCents = feeFor(subtotal);
+
+    const resolvedMerch: { merchItemId: string; name: string; quantity: number; unitPriceCents: number }[] = [];
+    let merchSubtotal = 0;
+    for (const sel of merchSelections) {
+      if (!sel || typeof sel !== "object") continue;
+      const merchItemId = typeof sel.merchItemId === "string" ? sel.merchItemId : "";
+      const quantity = typeof sel.quantity === "number" ? sel.quantity : Number(sel.quantity);
+      if (!merchItemId || !Number.isInteger(quantity) || quantity < 1) continue;
+      const m = db.prepare("SELECT id, name, price_cents, stock FROM merch_items WHERE id = ? AND event_id = ?").get(merchItemId, eventId) as
+        | { id: string; name: string; price_cents: number; stock: number }
+        | undefined;
+      if (!m) throw new Error("A selected merch item no longer exists.");
+      if (quantity > m.stock) throw new Error(`Only ${m.stock} of ${m.name} left.`);
+      resolvedMerch.push({ merchItemId: m.id, name: m.name, quantity, unitPriceCents: m.price_cents });
+      merchSubtotal += m.price_cents * quantity;
+    }
+    const feeCents = feeFor(subtotal + merchSubtotal);
     let discountCents = 0;
     let appliedPromo: string | null = null;
     if (promoCode) {
@@ -83,7 +101,7 @@ export async function POST(request: Request) {
       discountCents = Math.min(promo.discountCents(subtotal + feeCents), subtotal + feeCents);
       appliedPromo = promo.code;
     }
-    const totalCents = Math.max(0, subtotal + feeCents - discountCents);
+    const totalCents = Math.max(0, subtotal + merchSubtotal + donationCents + feeCents - discountCents);
 
     const reference = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
@@ -103,6 +121,8 @@ export async function POST(request: Request) {
         promoCode: appliedPromo,
         discountCents,
         items: resolved,
+        merch: resolvedMerch,
+        donationCents,
       },
     });
     if (!result) throw new Error("Could not initialize payment.");
