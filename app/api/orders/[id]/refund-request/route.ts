@@ -17,7 +17,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   try {
     const db = getDb();
     const order = db.prepare(
-      "SELECT o.id, o.user_id, o.event_id, o.total_cents, o.refunded_cents, o.paystack_reference, o.buyer_email, o.buyer_name, e.title, e.starts_at FROM orders o JOIN events e ON e.id = o.event_id WHERE o.id = ?",
+      "SELECT o.id, o.user_id, o.event_id, o.total_cents, o.refunded_cents, o.paystack_reference, o.buyer_email, o.buyer_name, o.created_at, e.title, e.starts_at FROM orders o JOIN events e ON e.id = o.event_id WHERE o.id = ?",
     ).get(id) as
       | {
           id: string;
@@ -30,6 +30,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           buyer_name: string;
           title: string;
           starts_at: string;
+          created_at: string;
         }
       | undefined;
     if (!order) return jsonError("Order not found.", 404);
@@ -39,7 +40,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (remaining <= 0) return jsonError("This order has already been refunded.", 400);
 
     const hoursUntil = (new Date(order.starts_at).getTime() - Date.now()) / 3600000;
-    const withinPolicy = hoursUntil >= 24;
+    const withinFiveHours = Date.now() - new Date(order.created_at).getTime() <= 5 * 3600000;
+    const withinPolicy = withinFiveHours || hoursUntil >= 24;
 
     if (!withinPolicy) {
       // Queue for manual review.

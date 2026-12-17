@@ -162,6 +162,11 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   top: 12px;
 }
 
+:focus-visible {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: 2px;
+}
+
 .container {
   width: 100%;
   max-width: var(--container);

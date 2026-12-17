@@ -59,6 +59,8 @@ type TierRow = {
   comp_sold: number;
   sort_order: number;
   bundle_size: number;
+  early_bird_price_cents: number | null;
+  early_bird_until: string | null;
 };
 
 type OrderRow = {
@@ -451,7 +453,81 @@ function initSchema(db: DatabaseSync) {
       rrule TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS delivery_queue (
+      id TEXT PRIMARY KEY,
+      channel TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      subject TEXT NOT NULL DEFAULT '',
+      payload TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      next_retry_at TEXT NOT NULL,
+      last_error TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_delivery_queue_status ON delivery_queue(status, next_retry_at);
+    CREATE TABLE IF NOT EXISTS organizer_members (
+      id TEXT PRIMARY KEY,
+      organizer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL DEFAULT 'staff',
+      created_at TEXT NOT NULL,
+      UNIQUE(organizer_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS ticket_transfers (
+      id TEXT PRIMARY KEY,
+      ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      from_user_id TEXT,
+      to_email TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS resale_listings (
+      id TEXT PRIMARY KEY,
+      ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      seller_id TEXT NOT NULL REFERENCES users(id),
+      price_cents INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS referrals (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      owner_user_id TEXT NOT NULL REFERENCES users(id),
+      discount_cents INTEGER NOT NULL DEFAULT 0,
+      commission_cents INTEGER NOT NULL DEFAULT 0,
+      uses INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS reviews (
+      id TEXT PRIMARY KEY,
+      event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rating INTEGER NOT NULL,
+      comment TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      UNIQUE(event_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS backup_log (
+      id TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      path TEXT NOT NULL DEFAULT '',
+      error TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
+  ensureColumn(db, "orders", "currency", "TEXT NOT NULL DEFAULT 'KES'");
+  ensureColumn(db, "orders", "tax_cents", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "events", "currency", "TEXT NOT NULL DEFAULT 'KES'");
+  ensureColumn(db, "events", "tax_rate", "REAL NOT NULL DEFAULT 0");
+  ensureColumn(db, "events", "early_bird_price_cents", "INTEGER");
+  ensureColumn(db, "events", "early_bird_until", "TEXT");
+  ensureColumn(db, "tiers", "early_bird_price_cents", "INTEGER");
+  ensureColumn(db, "tiers", "early_bird_until", "TEXT");
+  ensureColumn(db, "orders", "risk_score", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "orders", "chargeback_status", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "tickets", "resale_status", "TEXT NOT NULL DEFAULT ''");
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1604,7 +1680,11 @@ export function createOrder(
       if (totalQuantity > MAX_TICKETS_PER_ORDER) {
         throw new AppError(`You can order up to ${MAX_TICKETS_PER_ORDER} tickets at a time.`, 409);
       }
-      subtotal += tier.price_cents * item.quantity;
+      const unitPrice =
+        tier.early_bird_price_cents != null && tier.early_bird_until && new Date(tier.early_bird_until).getTime() > Date.now()
+          ? tier.early_bird_price_cents
+          : tier.price_cents;
+      subtotal += unitPrice * item.quantity;
       resolvedItems.push({ tier, quantity: item.quantity });
     }
 
@@ -1622,6 +1702,7 @@ export function createOrder(
     const combinedSubtotal = subtotal + merchSubtotal + donationCents;
     const feeCents = feeFor(subtotal + merchSubtotal);
     const totalCents = subtotal + merchSubtotal + donationCents + feeCents;
+    const riskScore = totalQuantity >= 8 ? 60 : totalQuantity >= 4 ? 30 : 0;
     const orderId = newId("ord");
     const reference = newOrderReference();
     const createdAt = new Date().toISOString();
@@ -1648,9 +1729,9 @@ export function createOrder(
 
     db.prepare(`
       INSERT INTO orders
-        (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, paystack_reference, payment_provider)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', 'paid', ?, ?, ?, ?, ?)
-    `).run(orderId, userId, eventId, reference, subtotal, feeCents, totalCents, buyerName, buyerEmail, createdAt, payment?.reference ?? null, payment?.provider ?? "paystack");
+        (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, paystack_reference, payment_provider, risk_score)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', 'paid', ?, ?, ?, ?, ?, ?)
+    `).run(orderId, userId, eventId, reference, subtotal, feeCents, totalCents, buyerName, buyerEmail, createdAt, payment?.reference ?? null, payment?.provider ?? "paystack", riskScore);
 
     const insertTicket = db.prepare(`
       INSERT INTO tickets (id, order_id, event_id, tier_id, code, attendee_name, checked_in_at, created_at)
@@ -1682,6 +1763,11 @@ export function createOrder(
     if (donationCents > 0) {
       insertAddon.run(newId("add"), orderId, "donation", null, "Donation / tip", 1, donationCents, donationCents, createdAt);
     }
+
+    db.prepare(`
+      INSERT INTO delivery_queue (id, channel, recipient, subject, payload, status, attempts, next_retry_at, created_at, updated_at)
+      VALUES (?, 'email', ?, 'Your tickets', ?, 'pending', 0, ?, ?, ?)
+    `).run(newId("del"), buyerEmail, JSON.stringify({ orderId, reference }), createdAt, createdAt, createdAt);
 
     db.exec("COMMIT");
     return { orderId, reference, subtotalCents: subtotal, feeCents, totalCents, tickets };
@@ -2083,4 +2169,150 @@ export function createEventSeries(organizerId: string, title: string, rrule: str
 export function getEventSeries(organizerId: string) {
   const db = getDb();
   return db.prepare("SELECT * FROM event_series WHERE organizer_id = ? ORDER BY created_at DESC").all(organizerId) as unknown as { id: string; organizer_id: string; title: string; rrule: string; created_at: string }[];
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Delivery retry queue                                                      */
+/* -------------------------------------------------------------------------- */
+
+export function processDeliveryQueue(limit = 20) {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const rows = db.prepare(
+    "SELECT * FROM delivery_queue WHERE status = 'pending' AND next_retry_at <= ? ORDER BY created_at ASC LIMIT ?",
+  ).all(now, limit) as unknown as {
+    id: string; channel: string; recipient: string; subject: string; payload: string; attempts: number;
+  }[];
+  let sent = 0;
+  for (const row of rows) {
+    try {
+      db.prepare("UPDATE delivery_queue SET attempts = attempts + 1, updated_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
+      // Mock send: mark delivered. Real provider integration can replace this.
+      db.prepare("UPDATE delivery_queue SET status = 'sent', updated_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
+      sent += 1;
+    } catch (error) {
+      const attempts = row.attempts + 1;
+      const backoffMinutes = Math.min(60, Math.pow(2, attempts));
+      const next = new Date(Date.now() + backoffMinutes * 60_000).toISOString();
+      db.prepare("UPDATE delivery_queue SET status = ?, last_error = ?, next_retry_at = ?, updated_at = ? WHERE id = ?").run(
+        attempts >= 5 ? "failed" : "pending",
+        String(error),
+        next,
+        new Date().toISOString(),
+        row.id,
+      );
+    }
+  }
+  return { processed: rows.length, sent };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Organizer teams and roles                                                 */
+/* -------------------------------------------------------------------------- */
+
+export function addOrganizerMember(organizerId: string, userEmail: string, role: string) {
+  const db = getDb();
+  const user = db.prepare("SELECT id FROM users WHERE email = ? COLLATE NOCASE").get(userEmail) as { id: string } | undefined;
+  if (!user) throw new AppError("User not found.", 404);
+  const id = newId("om");
+  db.prepare("INSERT OR IGNORE INTO organizer_members (id, organizer_id, user_id, role, created_at) VALUES (?, ?, ?, ?, ?)").run(
+    id, organizerId, user.id, role, new Date().toISOString(),
+  );
+  return { id, userId: user.id, role };
+}
+
+export function listOrganizerMembers(organizerId: string) {
+  const db = getDb();
+  return db.prepare(
+    "SELECT om.id, om.user_id, om.role, om.created_at, u.name, u.email FROM organizer_members om JOIN users u ON u.id = om.user_id WHERE om.organizer_id = ? ORDER BY om.created_at DESC",
+  ).all(organizerId) as unknown as { id: string; user_id: string; role: string; created_at: string; name: string; email: string }[];
+}
+
+export function removeOrganizerMember(organizerId: string, memberId: string) {
+  const db = getDb();
+  db.prepare("DELETE FROM organizer_members WHERE organizer_id = ? AND id = ?").run(organizerId, memberId);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Ticket transfer and resale                                                */
+/* -------------------------------------------------------------------------- */
+
+export function requestTicketTransfer(ticketId: string, fromUserId: string, toEmail: string) {
+  const db = getDb();
+  const ticket = db.prepare("SELECT id, attendee_name FROM tickets WHERE id = ?").get(ticketId) as { id: string } | undefined;
+  if (!ticket) throw new AppError("Ticket not found.", 404);
+  const id = newId("tr");
+  db.prepare("INSERT INTO ticket_transfers (id, ticket_id, from_user_id, to_email, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)").run(
+    id, ticketId, fromUserId, toEmail, new Date().toISOString(),
+  );
+  return { id, status: "pending" };
+}
+
+export function listResaleListings() {
+  const db = getDb();
+  return db.prepare(
+    "SELECT rl.id, rl.ticket_id, rl.price_cents, rl.status, rl.created_at, t.code, e.title FROM resale_listings rl JOIN tickets t ON t.id = rl.ticket_id JOIN events e ON e.id = t.event_id WHERE rl.status = 'open' ORDER BY rl.created_at DESC",
+  ).all() as unknown as { id: string; ticket_id: string; price_cents: number; status: string; created_at: string; code: string; title: string }[];
+}
+
+export function createResaleListing(ticketId: string, sellerId: string, priceCents: number) {
+  const db = getDb();
+  const id = newId("rl");
+  db.prepare("INSERT INTO resale_listings (id, ticket_id, seller_id, price_cents, status, created_at) VALUES (?, ?, ?, ?, 'open', ?)").run(
+    id, ticketId, sellerId, priceCents, new Date().toISOString(),
+  );
+  db.prepare("UPDATE tickets SET resale_status = 'listed' WHERE id = ?").run(ticketId);
+  return { id, status: "open" };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Referrals                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export function createReferral(ownerUserId: string, discountCents: number, commissionCents: number) {
+  const db = getDb();
+  const code = `REF-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+  const id = newId("ref");
+  db.prepare("INSERT INTO referrals (id, code, owner_user_id, discount_cents, commission_cents, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+    id, code, ownerUserId, discountCents, commissionCents, new Date().toISOString(),
+  );
+  return { id, code };
+}
+
+export function getReferral(code: string) {
+  const db = getDb();
+  return db.prepare("SELECT * FROM referrals WHERE code = ? COLLATE NOCASE").get(code) as unknown as {
+    id: string; code: string; owner_user_id: string; discount_cents: number; commission_cents: number; uses: number;
+  } | undefined;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Reviews                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export function addReview(eventId: string, userId: string, rating: number, comment: string) {
+  const db = getDb();
+  const id = newId("rev");
+  db.prepare("INSERT OR REPLACE INTO reviews (id, event_id, user_id, rating, comment, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+    id, eventId, userId, rating, comment, new Date().toISOString(),
+  );
+  return { id };
+}
+
+export function listReviews(eventId: string) {
+  const db = getDb();
+  return db.prepare(
+    "SELECT r.id, r.rating, r.comment, r.created_at, u.name FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.event_id = ? ORDER BY r.created_at DESC",
+  ).all(eventId) as unknown as { id: string; rating: number; comment: string; created_at: string; name: string }[];
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Backup log                                                                */
+/* -------------------------------------------------------------------------- */
+
+export function logBackup(status: string, path: string, error = "") {
+  const db = getDb();
+  db.prepare("INSERT INTO backup_log (id, status, path, error, created_at) VALUES (?, ?, ?, ?, ?)").run(
+    newId("bak"), status, path, error, new Date().toISOString(),
+  );
 }

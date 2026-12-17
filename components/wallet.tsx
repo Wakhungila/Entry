@@ -101,6 +101,9 @@ function QrTicket({ view, onClose }: { view: TicketView; onClose: () => void }) 
         <a className="btn btn-secondary" href={`/api/tickets/${ticket.id}/calendar`} download>
           <CalendarPlus size={16} /> Add to calendar
         </a>
+        <a className="btn btn-secondary" href={`/api/tickets/${ticket.id}/wallet`} download>
+          Wallet pass
+        </a>
         <button type="button" className="btn btn-primary" onClick={onClose}>
           Done
         </button>
@@ -117,6 +120,7 @@ export default function Wallet() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState<WalletTab>("upcoming");
   const [active, setActive] = useState<TicketView | null>(null);
+  const [refundBusy, setRefundBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!user) {
@@ -140,6 +144,25 @@ export default function Wallet() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function requestRefund(orderId: string) {
+    if (refundBusy) return;
+    const reason = window.prompt("Reason for refund (optional)") ?? "";
+    setRefundBusy(orderId);
+    try {
+      const response = await fetch(`/api/orders/${orderId}/refund-request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, "Could not request a refund."));
+      await load();
+    } catch (caught) {
+      window.alert(caught instanceof Error ? caught.message : "Could not request a refund.");
+    } finally {
+      setRefundBusy(null);
+    }
+  }
 
   const upcoming = useMemo(
     () =>
@@ -338,6 +361,14 @@ export default function Wallet() {
                       {order.tickets.length} {order.tickets.length === 1 ? "ticket" : "tickets"} ·{" "}
                       {money(order.totalCents)} total
                     </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => void requestRefund(order.id)}
+                      disabled={refundBusy === order.id}
+                    >
+                      {refundBusy === order.id ? "Requesting…" : "Request refund"}
+                    </button>
                   </div>
                 </article>
               );
