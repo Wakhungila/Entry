@@ -1,6 +1,9 @@
+import DownloadPdfButton from "@/components/download-pdf-button";
+
 export default function TermsPage() {
   return (
     <main className="container" style={{ padding: "2rem 1rem", maxWidth: 820 }}>
+      <div style={{ background: "#fff", color: "#111", padding: "2rem", borderRadius: 12, boxShadow: "0 2px 12px rgba(0,0,0,0.08)" }}>
       <h1>Terms &amp; conditions</h1>
       <p><strong>Effective Date:</strong> December 17, 2026</p>
       <p><strong>Last Updated:</strong> December 17, 2026</p>
@@ -53,7 +56,9 @@ export default function TermsPage() {
       <h2>12. Contact Information</h2>
       <p>If you have any questions about these Terms &amp; Conditions, please contact us:</p>
       <p>Email: legal@entry.app</p>
-      <p>Address: Entry, Nairobi, Kenya</p>
+      <p>Address: Entry, Nairobi, Kenya      </p>
+      <DownloadPdfButton />
+      </div>
     </main>
   );
 }
