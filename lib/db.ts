@@ -1707,6 +1707,9 @@ export function issueCompTickets(
     | { id: string; title: string; status: string }
     | undefined;
   if (!event) throw new AppError("Event not found.", 404);
+  const organizer = db.prepare("SELECT name, email FROM users WHERE id = ?").get(organizerId) as { name: string; email: string } | undefined;
+  const organizerEmail = organizer?.email ?? "";
+  const organizerName = organizer?.name ?? attendeeName;
   const tier = db.prepare("SELECT * FROM tiers WHERE id = ? AND event_id = ?").get(tierId, eventId) as unknown as TierRow | undefined;
   if (!tier) throw new AppError("Ticket type not found.", 404);
   if (quantity < 1 || quantity > 20) throw new AppError("Choose between 1 and 20 comp tickets.", 400);
@@ -1735,7 +1738,7 @@ export function issueCompTickets(
     db.prepare(`
       INSERT INTO orders (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, payment_provider)
       VALUES (?, ?, ?, ?, 0, 0, 0, 'paid', 'comp', ?, ?, ?, 'comp')
-    `).run(orderId, organizerId, eventId, reference, attendeeName, attendeeName, createdAt);
+    `).run(orderId, organizerId, eventId, reference, organizerName, organizerEmail, createdAt);
 
     const insertTicket = db.prepare(`
       INSERT INTO tickets (id, order_id, event_id, tier_id, code, attendee_name, checked_in_at, created_at, comp)
