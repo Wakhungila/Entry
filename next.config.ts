@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   images: { unoptimized: true },
   experimental: { authInterrupts: true },
-  allowedDevOrigins: ["pv-a61aa6b0cb2a-a37l-ff1bb1cc-c122-45cd-9945-800d42f6b99c.freebuff.site"],
+  allowedDevOrigins: ["pv-a61aa6b0cb2a-a37l-0acd962a-f493-4ba5-8210-416fa6913c36.freebuff.site"],
   async headers() {
     return [
       {
