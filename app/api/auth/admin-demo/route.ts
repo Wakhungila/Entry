@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { jsonError } from "@/lib/api";
 import { attachSessionCookie } from "@/lib/auth";
 import { describeBlock, findUserBlock } from "@/lib/access";
-import { createSession, findUserByEmail } from "@/lib/db";
+import { createSession, findUserByEmail, logAudit } from "@/lib/db";
+import { clientIp } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -12,6 +13,7 @@ async function signIn() {
   const block = findUserBlock(user.id, user.email);
   if (block) return { error: jsonError(describeBlock(block), 403) };
   const token = createSession(user.id);
+  logAudit({ actorId: user.id, actorName: user.name, action: "auth.admin_signin", targetType: "user", targetId: user.id, details: "demo", ip: "" });
   return { user, token };
 }
 

@@ -2,13 +2,17 @@ import { NextResponse } from "next/server";
 import { jsonError, readJsonBody } from "@/lib/api";
 import { attachSessionCookie } from "@/lib/auth";
 import { verifyAuthenticationResponse } from "@simplewebauthn/server";
-import { findChallenge, deleteChallenge, findPasskeyByCredentialId, updatePasskeyCounter, createSession, findUserById } from "@/lib/db";
+import { findChallenge, deleteChallenge, findPasskeyByCredentialId, updatePasskeyCounter, createSession, findUserById, logAudit } from "@/lib/db";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { webauthnContext } from "@/lib/webauthn";
 import { describeBlock, findUserBlock } from "@/lib/access";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
+  if (!rateLimit(`passkey-login-verify:${clientIp(request)}`, 20, 60_000)) {
+    return jsonError("Too many attempts. Try again in a minute.", 429);
+  }
   const { rpId, origin } = webauthnContext(request);
   const body = await readJsonBody(request);
   if (!body) return jsonError("Invalid request.");
@@ -22,6 +26,9 @@ export async function POST(request: Request) {
 
   const credId = (body.response as any)?.id;
   const pk = credId ? findPasskeyByCredentialId(credId) : null;
+  if (pk && !rateLimit(`passkey-login-verify:acct:${pk.userId}`, 10, 60_000)) {
+    return jsonError("Too many attempts for this account. Try again in a minute.", 429);
+  }
   if (!pk) {
     deleteChallenge(token);
     return jsonError("Passkey not recognized.", 401);
@@ -58,6 +65,9 @@ export async function POST(request: Request) {
     }
     deleteChallenge(token);
     const sessionToken = createSession(user.id);
+    if (user.role === "admin") {
+      logAudit({ actorId: user.id, actorName: user.name, action: "auth.admin_signin", targetType: "user", targetId: user.id, details: "passkey", ip: clientIp(request) });
+    }
     const response = NextResponse.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
     attachSessionCookie(response, sessionToken);
     return response;

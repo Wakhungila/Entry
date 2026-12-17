@@ -1707,7 +1707,7 @@ export function createOrder(
       if (!tier) throw new AppError("One of the selected ticket types no longer exists.", 409);
       const bundleSize = tier.bundle_size ?? 1;
       const capacity = tier.quantity * bundleSize;
-      const remaining = Math.max(0, Math.floor((capacity - tier.sold) / bundleSize));
+      const remaining = Math.max(0, Math.floor((capacity - tier.sold - (tier.comp_sold ?? 0)) / bundleSize));
       if (item.quantity > remaining) {
         throw new AppError(
           remaining === 0
@@ -2097,7 +2097,7 @@ export function logAudit(params: {
   );
 }
 
-export function getAuditLog(limit = 100): {
+export type AuditLogEntry = {
   id: string;
   actorId: string | null;
   actorName: string;
@@ -2107,11 +2107,26 @@ export function getAuditLog(limit = 100): {
   details: string;
   ip: string;
   createdAt: string;
-}[] {
+};
+
+export type AuditLogPage = {
+  entries: AuditLogEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+};
+
+export function getAuditLog(
+  options: number | { limit?: number; offset?: number } = 100,
+): AuditLogPage {
   const db = getDb();
+  const limit = Math.max(1, Math.min(500, typeof options === "number" ? options : (options.limit ?? 100)));
+  const offset = Math.max(0, typeof options === "number" ? 0 : (options.offset ?? 0));
+  const total = (db.prepare("SELECT COUNT(*) AS c FROM audit_log").get() as { c: number }).c;
   const rows = db
-    .prepare("SELECT * FROM audit_log ORDER BY created_at DESC LIMIT ?")
-    .all(limit) as unknown as {
+    .prepare("SELECT * FROM audit_log ORDER BY created_at DESC LIMIT ? OFFSET ?")
+    .all(limit, offset) as unknown as {
     id: string;
     actor_id: string | null;
     actor_name: string;
@@ -2122,7 +2137,7 @@ export function getAuditLog(limit = 100): {
     ip: string;
     created_at: string;
   }[];
-  return rows.map((r) => ({
+  const entries = rows.map((r) => ({
     id: r.id,
     actorId: r.actor_id,
     actorName: r.actor_name,
@@ -2133,6 +2148,7 @@ export function getAuditLog(limit = 100): {
     ip: r.ip,
     createdAt: r.created_at,
   }));
+  return { entries, total, limit, offset, hasMore: offset + entries.length < total };
 }
 
 /* -------------------------------------------------------------------------- */

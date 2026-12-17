@@ -4,7 +4,7 @@ import { attachSessionCookie } from "@/lib/auth";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 import { isValidIdentifier, verifyOtp } from "@/lib/otp";
 import { findLatestOtp, markOtpUsed, incrementOtpAttempts } from "@/lib/db";
-import { findUserByEmail, findUserByPhone, findUserContactsByIdentifier, createUserPasswordless, markEmailVerified, markPhoneVerified, createSession } from "@/lib/db";
+import { findUserByEmail, findUserByPhone, findUserContactsByIdentifier, createUserPasswordless, markEmailVerified, markPhoneVerified, createSession, logAudit } from "@/lib/db";
 import { describeBlock, findUserBlock, findEmailBlock } from "@/lib/access";
 
 export const runtime = "nodejs";
@@ -18,6 +18,9 @@ export async function POST(request: Request) {
   const raw = typeof body.identifier === "string" ? body.identifier : (typeof body.email === "string" ? body.email : (typeof body.phone === "string" ? body.phone : ""));
   const parsed = isValidIdentifier(raw);
   if (!parsed) return jsonError("Enter a valid email or phone number.");
+  if (!rateLimit(`otp-verify:acct:${parsed.value}`, 10, 60_000)) {
+    return jsonError("Too many attempts for this account. Try again in a minute.", 429);
+  }
   const code = typeof body.code === "string" ? body.code.trim() : "";
   if (!/^[0-9]{6}$/.test(code)) return jsonError("Enter the 6-digit code.");
 
@@ -70,6 +73,9 @@ export async function POST(request: Request) {
   }
 
   const token = createSession(user.id);
+  if (user.role === "admin") {
+    logAudit({ actorId: user.id, actorName: user.name, action: "auth.admin_signin", targetType: "user", targetId: user.id, details: "otp", ip: clientIp(request) });
+  }
   const response = NextResponse.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
   attachSessionCookie(response, token);
   return response;

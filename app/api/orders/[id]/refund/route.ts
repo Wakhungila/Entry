@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { handleRouteError, jsonError, readJsonBody } from "@/lib/api";
 import { getSessionUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { applyRefund } from "@/lib/db";
+import { applyRefund, logAudit } from "@/lib/db";
 import { refundTransaction, paystackConfigured } from "@/lib/paystack";
 import { sendRefundEmail } from "@/lib/email";
+import { clientIp } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -54,6 +55,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
 
     const result = applyRefund(order.id, refundAmount, ticketIds);
+
+    logAudit({
+      actorId: user.id,
+      actorName: user.name,
+      action: "order.refund",
+      targetType: "order",
+      targetId: order.id,
+      details: JSON.stringify({ refundAmount, ticketIds }),
+      ip: clientIp(request),
+    });
 
     sendRefundEmail({
       to: order.buyer_email,

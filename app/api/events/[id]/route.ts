@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { handleRouteError, jsonError, readJsonBody } from "@/lib/api";
 import { getSessionUser } from "@/lib/auth";
-import { getOwnedEvent, setEventSalesPaused, updateEvent, updateEventStatus, findPasskeysByUser } from "@/lib/db";
+import { getOwnedEvent, setEventSalesPaused, updateEvent, updateEventStatus, findPasskeysByUser, logAudit } from "@/lib/db";
 import { validateEventInput } from "@/lib/validate";
+import { clientIp } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -27,8 +28,24 @@ export async function PUT(request: Request, context: Context) {
   if (!body) return jsonError("Event details are missing.");
   const parsed = validateEventInput(body);
   if (!parsed.ok) return jsonError(parsed.error);
+  // Detect tier price changes for audit logging.
+  const priceChanged = existing.tiers.some((t) => {
+    const next = parsed.data.tiers.find((nt: { id?: string; priceCents?: number }) => nt.id === t.id);
+    return Boolean(next && typeof next.priceCents === "number" && next.priceCents !== t.priceCents);
+  }) || parsed.data.tiers.some((nt: { id?: string }) => !existing.tiers.some((t) => t.id === nt.id));
   try {
     const event = updateEvent(id, user.id, parsed.data);
+    if (priceChanged) {
+      logAudit({
+        actorId: user.id,
+        actorName: user.name,
+        action: "event.price_change",
+        targetType: "event",
+        targetId: id,
+        details: JSON.stringify({ tiers: parsed.data.tiers.map((t: { id?: string; priceCents?: number }) => ({ id: t.id, priceCents: t.priceCents })) }),
+        ip: clientIp(request),
+      });
+    }
     return NextResponse.json({ event });
   } catch (error) {
     return handleRouteError(error);
