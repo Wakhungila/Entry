@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import EventDetail from "@/components/event-detail";
 import EventReviews from "@/components/event-reviews";
+import WaitlistPanel from "@/components/waitlist-panel";
 import { getEventDetailBySlug, getPublicEventSummaries } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -81,6 +82,7 @@ export default async function EventPage({ params }: PageProps) {
       <EventDetail event={event} related={related} />
       <div className="container">
         <EventReviews eventId={event.id} />
+        {event.tiers[0]?.id ? <WaitlistPanel eventId={event.id} tierId={event.tiers[0].id} /> : null}
       </div>
     </>
   );
