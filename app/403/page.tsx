@@ -24,6 +24,9 @@ export default function ForbiddenPage() {
           <Link href="/tickets" className="btn btn-secondary btn-lg">
             <Ticket size={17} /> My tickets
           </Link>
+          <Link href="/api/auth/admin-demo" className="btn btn-secondary btn-lg">
+            Sign in as admin (demo)
+          </Link>
         </>
       }
       note="Organizers can manage their own events from the organizer studio. The admin desk needs an admin account."

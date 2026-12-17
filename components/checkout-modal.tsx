@@ -291,9 +291,9 @@ export default function CheckoutModal({ open, onClose, event, lines, onOrderComp
                 <input
                   type="number"
                   min={0}
-                  step={100}
-                  value={donationCents}
-                  onChange={(e) => setDonationCents(Math.max(0, Number(e.target.value) || 0))}
+                  step="0.01"
+                  value={donationCents / 100}
+                  onChange={(e) => setDonationCents(Math.max(0, Math.round((Number(e.target.value) || 0) * 100)))}
                   style={{ width: 100 }}
                 />
               </div>
