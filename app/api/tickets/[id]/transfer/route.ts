@@ -15,6 +15,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const body = await readJsonBody(request);
   const toEmail = typeof body?.toEmail === "string" ? body.toEmail.trim() : "";
   if (!toEmail) return jsonError("Recipient email is required.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) return jsonError("Invalid recipient email.");
   try {
     const result = requestTicketTransfer(id, user.id, toEmail);
     return NextResponse.json(result, { status: 201 });

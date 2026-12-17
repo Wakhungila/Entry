@@ -69,6 +69,38 @@ describe("resale", () => {
   });
 });
 
+describe("resale purchase guards", () => {
+  it("rejects buying your own listing", () => {
+    const db = getDb();
+    const event = db.prepare("SELECT id FROM events LIMIT 1").get() as { id: string };
+    const tier = db.prepare("SELECT id FROM tiers WHERE event_id = ? AND quantity > sold LIMIT 1").get(event.id) as { id: string };
+    const order = createOrder("u_maya", "Maya", "maya@entry.demo", event.id, [{ tierId: tier.id, quantity: 1 }]);
+    const ticketId = order.tickets[0].id;
+    const listingId = `rl_self_${Date.now()}`;
+    db.prepare("INSERT INTO resale_listings (id, ticket_id, seller_id, price_cents, status, created_at) VALUES (?, ?, ?, ?, 'open', ?)").run(
+      listingId, ticketId, "u_maya", 1000, new Date().toISOString(),
+    );
+    expect(() => purchaseResaleListing(listingId, "u_maya", "Maya", "maya@entry.demo", 1000)).toThrow();
+  });
+
+  it("records payout amount and pending status", () => {
+    const db = getDb();
+    const event = db.prepare("SELECT id FROM events LIMIT 1").get() as { id: string };
+    const tier = db.prepare("SELECT id FROM tiers WHERE event_id = ? AND quantity > sold LIMIT 1").get(event.id) as { id: string };
+    const order = createOrder("u_maya", "Maya", "maya@entry.demo", event.id, [{ tierId: tier.id, quantity: 1 }]);
+    const ticketId = order.tickets[0].id;
+    const listingId = `rl_pay_${Date.now()}`;
+    db.prepare("INSERT INTO resale_listings (id, ticket_id, seller_id, price_cents, status, created_at) VALUES (?, ?, ?, ?, 'open', ?)").run(
+      listingId, ticketId, "u_maya", 1200, new Date().toISOString(),
+    );
+    const buyer = db.prepare("SELECT id, name, email FROM users WHERE email = 'admin@entry.demo'").get() as { id: string; name: string; email: string };
+    const res = purchaseResaleListing(listingId, buyer.id, buyer.name, buyer.email, 1200);
+    const payout = db.prepare("SELECT amount_cents, status FROM payouts WHERE reference = ?").get(res.reference) as { amount_cents: number; status: string };
+    expect(payout.amount_cents).toBe(1200 - Math.round(1200 * 0.05));
+    expect(payout.status).toBe("pending");
+  });
+});
+
 describe("resale purchase", () => {
   it("reassigns ticket and records payout", () => {
     const db = getDb();
@@ -84,7 +116,7 @@ describe("resale purchase", () => {
     const res = purchaseResaleListing(listingId, buyer.id, buyer.name, buyer.email, 1000);
     expect(res.priceCents).toBe(1000);
     const payout = db.prepare("SELECT amount_cents FROM payouts WHERE reference = ?").get(res.reference) as { amount_cents: number };
-    expect(payout.amount_cents).toBe(1000);
+    expect(payout.amount_cents).toBe(1000 - Math.round(1000 * 0.05));
   });
 });
 

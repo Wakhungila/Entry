@@ -15,6 +15,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const body = await readJsonBody(request);
   const priceCents = typeof body?.priceCents === "number" ? body.priceCents : Number(body?.priceCents);
   if (!Number.isFinite(priceCents) || priceCents < 0) return jsonError("Valid price is required.");
+  if (!Number.isInteger(priceCents)) return jsonError("Price must be whole cents.");
   try {
     const result = createResaleListing(id, user.id, Math.round(priceCents));
     return NextResponse.json(result, { status: 201 });

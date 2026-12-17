@@ -2366,15 +2366,17 @@ export function purchaseResaleListing(
     const orderId = newId("ord");
     const reference = `RESALE-${newId("rs").slice(0, 6)}`;
     const createdAt = new Date().toISOString();
+    const platformFeeCents = Math.round(listing.price_cents * 0.05);
+    const sellerPayoutCents = listing.price_cents - platformFeeCents;
     db.prepare(
-      "INSERT INTO orders (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, payment_provider, currency) VALUES (?, ?, (SELECT event_id FROM tickets WHERE id = ?), ?, ?, 0, ?, 'paid', 'paid', ?, ?, ?, 'resale', 'KES')",
-    ).run(orderId, buyerId, listing.ticket_id, reference, listing.price_cents, listing.price_cents, buyerName, buyerEmail, createdAt);
+      "INSERT INTO orders (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, payment_provider, currency) VALUES (?, ?, (SELECT event_id FROM tickets WHERE id = ?), ?, ?, ?, ?, 'paid', 'paid', ?, ?, ?, 'resale', 'KES')",
+    ).run(orderId, buyerId, listing.ticket_id, reference, listing.price_cents, platformFeeCents, listing.price_cents, buyerName, buyerEmail, createdAt);
 
     db.prepare("UPDATE tickets SET order_id = ?, attendee_name = ?, resale_status = 'sold' WHERE id = ?").run(orderId, buyerName, listing.ticket_id);
     db.prepare("UPDATE resale_listings SET status = 'sold' WHERE id = ?").run(listingId);
 
     db.prepare("INSERT INTO payouts (id, seller_id, amount_cents, status, reference, created_at) VALUES (?, ?, ?, 'pending', ?, ?)").run(
-      newId("pay"), listing.seller_id, listing.price_cents, reference, createdAt,
+      newId("pay"), listing.seller_id, sellerPayoutCents, reference, createdAt,
     );
 
     db.exec("COMMIT");
