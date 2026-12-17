@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { getDb } from "@/lib/db";
 import {
   processDeliveryQueue,
+  purchaseResaleListing,
   addOrganizerMember,
   listOrganizerMembers,
   removeOrganizerMember,
@@ -17,13 +18,13 @@ import {
 } from "@/lib/db";
 
 describe("delivery queue", () => {
-  it("processes pending deliveries", () => {
+  it("processes pending deliveries", async () => {
     const db = getDb();
     const now = new Date().toISOString();
     db.prepare("INSERT INTO delivery_queue (id, channel, recipient, subject, payload, status, attempts, next_retry_at, created_at, updated_at) VALUES (?, 'email', ?, 't', '{}', 'pending', 0, ?, ?, ?)").run(
       `dq_${Date.now()}`, "a@b.com", now, now, now,
     );
-    const res = processDeliveryQueue(10);
+    const res = await processDeliveryQueue(10);
     expect(res.processed).toBeGreaterThan(0);
     expect(res.sent).toBeGreaterThan(0);
   });
@@ -65,6 +66,24 @@ describe("resale", () => {
     expect(listing.status).toBe("open");
     const listings = listResaleListings();
     expect(listings.some((l) => l.id === listing.id)).toBe(true);
+  });
+});
+
+describe("resale purchase", () => {
+  it("reassigns ticket and records payout", () => {
+    const db = getDb();
+    const event = db.prepare("SELECT id FROM events LIMIT 1").get() as { id: string };
+    const tier = db.prepare("SELECT id FROM tiers WHERE event_id = ? AND quantity > sold LIMIT 1").get(event.id) as { id: string };
+    const order = createOrder("u_maya", "Maya", "maya@entry.demo", event.id, [{ tierId: tier.id, quantity: 1 }]);
+    const ticketId = order.tickets[0].id;
+    const listing = db.prepare("INSERT INTO resale_listings (id, ticket_id, seller_id, price_cents, status, created_at) VALUES (?, ?, ?, ?, 'open', ?)").run(
+      `rl_${Date.now()}`, ticketId, "u_maya", 1000, new Date().toISOString(),
+    );
+    const listingId = (db.prepare("SELECT id FROM resale_listings WHERE ticket_id = ?").get(ticketId) as { id: string }).id;
+    const res = purchaseResaleListing(listingId, "u_maya", "Maya", "maya@entry.demo", 1000);
+    expect(res.priceCents).toBe(1000);
+    const payout = db.prepare("SELECT amount_cents FROM payouts WHERE reference = ?").get(res.reference) as { amount_cents: number };
+    expect(payout.amount_cents).toBe(1000);
   });
 });
 

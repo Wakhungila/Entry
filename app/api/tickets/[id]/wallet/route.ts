@@ -34,5 +34,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     },
     barcode: { message: `entry:${row.code}`, format: "PKBarcodeFormatQR", messageEncoding: "iso-8859-1" },
   };
-  return NextResponse.json(pass);
+  return NextResponse.json(pass, {
+    headers: { "Content-Disposition": `attachment; filename="ticket-${row.code}.json"` },
+  });
 }

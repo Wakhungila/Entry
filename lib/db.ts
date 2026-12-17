@@ -516,6 +516,14 @@ function initSchema(db: DatabaseSync) {
       error TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS payouts (
+      id TEXT PRIMARY KEY,
+      seller_id TEXT NOT NULL REFERENCES users(id),
+      amount_cents INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      reference TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
   ensureColumn(db, "orders", "currency", "TEXT NOT NULL DEFAULT 'KES'");
   ensureColumn(db, "orders", "tax_cents", "INTEGER NOT NULL DEFAULT 0");
@@ -2175,7 +2183,7 @@ export function getEventSeries(organizerId: string) {
 /*  Delivery retry queue                                                      */
 /* -------------------------------------------------------------------------- */
 
-export function processDeliveryQueue(limit = 20) {
+export async function processDeliveryQueue(limit = 20) {
   const db = getDb();
   const now = new Date().toISOString();
   const rows = db.prepare(
@@ -2187,9 +2195,21 @@ export function processDeliveryQueue(limit = 20) {
   for (const row of rows) {
     try {
       db.prepare("UPDATE delivery_queue SET attempts = attempts + 1, updated_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
-      // Mock send: mark delivered. Real provider integration can replace this.
-      db.prepare("UPDATE delivery_queue SET status = 'sent', updated_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
-      sent += 1;
+      let deliveryOk = true;
+      try {
+        const { sendEmail } = await import("@/lib/email");
+        const payload = JSON.parse(row.payload || "{}");
+        const result = await sendEmail({ to: row.recipient, subject: row.subject, html: `<p>${JSON.stringify(payload)}</p>` });
+        deliveryOk = (result as { ok?: boolean; skipped?: boolean }).ok !== false;
+      } catch {
+        deliveryOk = false;
+      }
+      if (deliveryOk) {
+        db.prepare("UPDATE delivery_queue SET status = 'sent', updated_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
+        sent += 1;
+      } else {
+        throw new Error("delivery failed");
+      }
     } catch (error) {
       const attempts = row.attempts + 1;
       const backoffMinutes = Math.min(60, Math.pow(2, attempts));
@@ -2315,4 +2335,49 @@ export function logBackup(status: string, path: string, error = "") {
   db.prepare("INSERT INTO backup_log (id, status, path, error, created_at) VALUES (?, ?, ?, ?, ?)").run(
     newId("bak"), status, path, error, new Date().toISOString(),
   );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Resale purchase                                                          */
+/* -------------------------------------------------------------------------- */
+
+export function purchaseResaleListing(
+  listingId: string,
+  buyerId: string,
+  buyerName: string,
+  buyerEmail: string,
+  expectedPriceCents?: number,
+) {
+  const db = getDb();
+  const listing = db.prepare(
+    "SELECT id, ticket_id, seller_id, price_cents, status FROM resale_listings WHERE id = ?",
+  ).get(listingId) as { id: string; ticket_id: string; seller_id: string; price_cents: number; status: string } | undefined;
+  if (!listing) throw new AppError("Listing not found.", 404);
+  if (listing.status !== "open") throw new AppError("Listing is not available.", 409);
+  if (expectedPriceCents != null && expectedPriceCents !== listing.price_cents) {
+    throw new AppError("Price has changed. Please refresh.", 409);
+  }
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const orderId = newId("ord");
+    const reference = `RESALE-${newId("rs").slice(0, 6)}`;
+    const createdAt = new Date().toISOString();
+    db.prepare(
+      "INSERT INTO orders (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, payment_provider, currency) VALUES (?, ?, (SELECT event_id FROM tickets WHERE id = ?), ?, ?, 0, ?, 'paid', 'paid', ?, ?, ?, 'resale', 'KES')",
+    ).run(orderId, buyerId, listing.ticket_id, reference, listing.price_cents, listing.price_cents, buyerName, buyerEmail, createdAt);
+
+    db.prepare("UPDATE tickets SET order_id = ?, attendee_name = ?, resale_status = 'sold' WHERE id = ?").run(orderId, buyerName, listing.ticket_id);
+    db.prepare("UPDATE resale_listings SET status = 'sold' WHERE id = ?").run(listingId);
+
+    db.prepare("INSERT INTO payouts (id, seller_id, amount_cents, status, reference, created_at) VALUES (?, ?, ?, 'pending', ?, ?)").run(
+      newId("pay"), listing.seller_id, listing.price_cents, reference, createdAt,
+    );
+
+    db.exec("COMMIT");
+    return { orderId, reference, ticketId: listing.ticket_id, priceCents: listing.price_cents };
+  } catch (error) {
+    try { db.exec("ROLLBACK"); } catch {}
+    throw error;
+  }
 }
