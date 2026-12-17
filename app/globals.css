@@ -1758,3 +1758,8 @@ html.dark .admin-table td, html[data-theme="dark"] .admin-table td {
     text-decoration: none !important;
   }
 }
+
+/* Accessibility */
+.skip-link { position: absolute; left: -9999px; top: 0; z-index: 1000; background: #000; color: #fff; padding: 8px 12px; }
+.skip-link:focus { left: 0; }
+:focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }

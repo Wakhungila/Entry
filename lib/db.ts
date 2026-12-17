@@ -61,6 +61,7 @@ type TierRow = {
   bundle_size: number;
   early_bird_price_cents: number | null;
   early_bird_until: string | null;
+  dynamic_pricing: number;
 };
 
 type OrderRow = {
@@ -304,6 +305,11 @@ function initSchema(db: DatabaseSync) {
   ensureColumn(db, "orders", "refunded_at", "TEXT");
   ensureColumn(db, "orders", "resale_listing_id", "TEXT");
   ensureColumn(db, "events", "resale_cap_percent", "INTEGER NOT NULL DEFAULT 110");
+  ensureColumn(db, "events", "currency", "TEXT NOT NULL DEFAULT 'KES'");
+  ensureColumn(db, "events", "vat_rate", "REAL NOT NULL DEFAULT 0.16");
+  ensureColumn(db, "tiers", "dynamic_pricing", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "orders", "currency", "TEXT NOT NULL DEFAULT 'KES'");
+  ensureColumn(db, "orders", "vat_cents", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "tickets", "status", "TEXT NOT NULL DEFAULT 'active'");
   ensureColumn(db, "tickets", "refunded_at", "TEXT");
   ensureColumn(db, "tiers", "bundle_size", "INTEGER NOT NULL DEFAULT 1");
@@ -526,6 +532,25 @@ function initSchema(db: DatabaseSync) {
       reference TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS ticket_transfers (
+      id TEXT PRIMARY KEY,
+      ticket_id TEXT NOT NULL REFERENCES tickets(id),
+      from_user_id TEXT NOT NULL REFERENCES users(id),
+      to_email TEXT NOT NULL,
+      token TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL,
+      accepted_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS waitlist (
+      id TEXT PRIMARY KEY,
+      event_id TEXT NOT NULL REFERENCES events(id),
+      tier_id TEXT NOT NULL REFERENCES tiers(id),
+      user_id TEXT NOT NULL REFERENCES users(id),
+      email TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'waiting',
+      created_at TEXT NOT NULL
+    );
   `);
   ensureColumn(db, "orders", "currency", "TEXT NOT NULL DEFAULT 'KES'");
   ensureColumn(db, "orders", "tax_cents", "INTEGER NOT NULL DEFAULT 0");
@@ -538,6 +563,10 @@ function initSchema(db: DatabaseSync) {
   ensureColumn(db, "orders", "risk_score", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "orders", "chargeback_status", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "tickets", "resale_status", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "ticket_transfers", "token", "TEXT");
+  ensureColumn(db, "waitlist", "tier_id", "TEXT");
+  ensureColumn(db, "waitlist", "user_id", "TEXT");
+  ensureColumn(db, "waitlist", "status", "TEXT NOT NULL DEFAULT 'waiting'");
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1690,10 +1719,15 @@ export function createOrder(
       if (totalQuantity > MAX_TICKETS_PER_ORDER) {
         throw new AppError(`You can order up to ${MAX_TICKETS_PER_ORDER} tickets at a time.`, 409);
       }
-      const unitPrice =
+      let unitPrice =
         tier.early_bird_price_cents != null && tier.early_bird_until && new Date(tier.early_bird_until).getTime() > Date.now()
           ? tier.early_bird_price_cents
           : tier.price_cents;
+      if (tier.dynamic_pricing) {
+        const soldRatio = tier.quantity > 0 ? tier.sold / tier.quantity : 0;
+        if (soldRatio > 0.8) unitPrice = Math.round(unitPrice * 1.25);
+        else if (soldRatio > 0.5) unitPrice = Math.round(unitPrice * 1.1);
+      }
       subtotal += unitPrice * item.quantity;
       resolvedItems.push({ tier, quantity: item.quantity });
     }
@@ -1711,7 +1745,10 @@ export function createOrder(
     }
     const combinedSubtotal = subtotal + merchSubtotal + donationCents;
     const feeCents = feeFor(subtotal + merchSubtotal);
-    const totalCents = subtotal + merchSubtotal + donationCents + feeCents;
+    const eventMeta = db.prepare("SELECT vat_rate, currency FROM events WHERE id = ?").get(eventId) as { vat_rate: number; currency: string } | undefined;
+    const vatCents = Math.round((subtotal + merchSubtotal) * (eventMeta?.vat_rate ?? 0));
+    const totalCents = subtotal + merchSubtotal + donationCents + feeCents + vatCents;
+    const currency = eventMeta?.currency ?? "KES";
     const riskScore = totalQuantity >= 8 ? 60 : totalQuantity >= 4 ? 30 : 0;
     const orderId = newId("ord");
     const reference = newOrderReference();
@@ -1739,9 +1776,9 @@ export function createOrder(
 
     db.prepare(`
       INSERT INTO orders
-        (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, paystack_reference, payment_provider, risk_score)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', 'paid', ?, ?, ?, ?, ?, ?)
-    `).run(orderId, userId, eventId, reference, subtotal, feeCents, totalCents, buyerName, buyerEmail, createdAt, payment?.reference ?? null, payment?.provider ?? "paystack", riskScore);
+        (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, paystack_reference, payment_provider, risk_score, vat_cents, currency)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', 'paid', ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(orderId, userId, eventId, reference, subtotal, feeCents, totalCents, buyerName, buyerEmail, createdAt, payment?.reference ?? null, payment?.provider ?? "paystack", riskScore, vatCents, currency);
 
     const insertTicket = db.prepare(`
       INSERT INTO tickets (id, order_id, event_id, tier_id, code, attendee_name, checked_in_at, created_at)
@@ -2270,10 +2307,42 @@ export function requestTicketTransfer(ticketId: string, fromUserId: string, toEm
   const ticket = db.prepare("SELECT id, attendee_name FROM tickets WHERE id = ?").get(ticketId) as { id: string } | undefined;
   if (!ticket) throw new AppError("Ticket not found.", 404);
   const id = newId("tr");
-  db.prepare("INSERT INTO ticket_transfers (id, ticket_id, from_user_id, to_email, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)").run(
-    id, ticketId, fromUserId, toEmail, new Date().toISOString(),
+  const token = newId("tt");
+  db.prepare("INSERT INTO ticket_transfers (id, ticket_id, from_user_id, to_email, token, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)").run(
+    id, ticketId, fromUserId, toEmail, token, new Date().toISOString(),
   );
-  return { id, status: "pending" };
+  const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+  const link = `${baseUrl}/tickets/transfer/accept?token=${token}`;
+  import("@/lib/email").then(({ sendEmail }) => {
+    void sendEmail({ to: toEmail, subject: "Ticket transfer request", html: `<p>Accept transfer: <a href="${link}">${link}</a></p>` });
+  }).catch(() => {});
+  return { id, status: "pending", token };
+}
+
+export function acceptTicketTransfer(token: string, acceptorEmail: string) {
+  const db = getDb();
+  const tr = db.prepare("SELECT id, ticket_id, to_email, status FROM ticket_transfers WHERE token = ?").get(token) as { id: string; ticket_id: string; to_email: string; status: string } | undefined;
+  if (!tr) throw new AppError("Transfer not found.", 404);
+  if (tr.status !== "pending") throw new AppError("Transfer already processed.", 409);
+  if (tr.to_email.toLowerCase() !== acceptorEmail.toLowerCase()) throw new AppError("Email mismatch.", 403);
+  // Ensure user exists
+  let user = db.prepare("SELECT id, name FROM users WHERE email = ? COLLATE NOCASE").get(acceptorEmail) as { id: string; name: string } | undefined;
+  if (!user) {
+    const id = newId("u");
+    db.prepare("INSERT INTO users (id, name, email, password_hash, bio, role, created_at) VALUES (?, ?, ?, '', '', 'user', ?)").run(id, acceptorEmail.split("@")[0], acceptorEmail, new Date().toISOString());
+    user = { id, name: acceptorEmail.split("@")[0] };
+  }
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("UPDATE tickets SET attendee_name = ? WHERE id = ?").run(user.name, tr.ticket_id);
+    db.prepare("UPDATE orders SET user_id = ? WHERE id = (SELECT order_id FROM tickets WHERE id = ?)").run(user.id, tr.ticket_id);
+    db.prepare("UPDATE ticket_transfers SET status = 'accepted', accepted_at = ? WHERE id = ?").run(new Date().toISOString(), tr.id);
+    db.exec("COMMIT");
+    return { ok: true };
+  } catch (e) {
+    try { db.exec("ROLLBACK"); } catch {}
+    throw e;
+  }
 }
 
 export function listResaleListings() {
@@ -2429,19 +2498,71 @@ export function purchaseResaleListing(
   return initiateResalePurchase(listingId, buyerId, buyerName, buyerEmail, expectedPriceCents);
 }
 
-export function processPayouts(limit = 20) {
+export async function processPayouts(limit = 20) {
   const db = getDb();
-  const rows = db.prepare("SELECT id FROM payouts WHERE status = 'pending' LIMIT ?").all(limit) as { id: string }[];
+  const rows = db.prepare("SELECT p.id, u.kyc_status FROM payouts p JOIN users u ON u.id = p.seller_id WHERE p.status = 'pending' LIMIT ?").all(limit) as { id: string; kyc_status: string }[];
   let processed = 0;
+  let skipped = 0;
   for (const row of rows) {
+    if (row.kyc_status !== "approved") { skipped += 1; continue; }
+    const providerUrl = process.env.PAYOUT_PROVIDER_URL;
+    if (providerUrl) {
+      try {
+        const res = await fetch(providerUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ payoutId: row.id }) });
+        if (!res.ok) { skipped += 1; continue; }
+      } catch {
+        skipped += 1; continue;
+      }
+    }
     db.prepare("UPDATE payouts SET status = 'paid' WHERE id = ?").run(row.id);
     processed += 1;
   }
-  return { processed };
+  return { processed, skipped };
 }
 
 export function getFraudScore(email: string): number {
   const db = getDb();
   const row = db.prepare("SELECT COUNT(*) AS c FROM fraud_flags WHERE created_at > datetime('now','-24 hours') AND (user_id IN (SELECT id FROM users WHERE email = ?) OR reason LIKE ?)").get(email, `%${email}%`) as { c: number };
   return row.c;
+}
+
+export function joinWaitlist(eventId: string, tierId: string, userId: string, email: string) {
+  const db = getDb();
+  const id = newId("wl");
+  db.prepare("INSERT INTO waitlist (id, event_id, tier_id, user_id, name, email, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?)").run(
+    id, eventId, tierId, userId, email.split("@")[0], email, new Date().toISOString(),
+  );
+  return { id, status: "waiting" };
+}
+
+export function processWaitlist(limit = 20) {
+  const db = getDb();
+  const rows = db.prepare("SELECT * FROM waitlist WHERE status = 'waiting' ORDER BY created_at ASC LIMIT ?").all(limit) as unknown as {
+    id: string; event_id: string; tier_id: string; user_id: string; email: string;
+  }[];
+  let offered = 0;
+  for (const row of rows) {
+    const tier = db.prepare("SELECT quantity, sold, bundle_size, comp_sold, price_cents, name FROM tiers WHERE id = ?").get(row.tier_id) as
+      | { quantity: number; sold: number; bundle_size: number; comp_sold: number; price_cents: number; name: string }
+      | undefined;
+    if (!tier) continue;
+    const bundleSize = tier.bundle_size ?? 1;
+    const capacity = tier.quantity * bundleSize;
+    const remaining = Math.max(0, Math.floor((capacity - tier.sold - (tier.comp_sold ?? 0)) / bundleSize));
+    if (remaining <= 0) continue;
+    // Create pending order and payment link
+    const orderId = newId("ord");
+    const reference = `WL-${newId("wl").slice(0, 6)}`;
+    const createdAt = new Date().toISOString();
+    db.prepare("INSERT INTO orders (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, payment_provider, currency) VALUES (?, ?, ?, ?, ?, 0, ?, 'pending_payment', 'pending', ?, ?, ?, 'paystack', 'KES')").run(
+      orderId, row.user_id, row.event_id, reference, tier.price_cents, tier.price_cents, row.email.split("@")[0], row.email, createdAt,
+    );
+    db.prepare("UPDATE waitlist SET status = 'offered' WHERE id = ?").run(row.id);
+    offered += 1;
+    const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+    import("@/lib/email").then(({ sendEmail }) => {
+      void sendEmail({ to: row.email, subject: "Ticket available", html: `<p>A ticket is available. Pay here: ${baseUrl}/checkout/success?reference=${reference}</p>` });
+    }).catch(() => {});
+  }
+  return { offered };
 }

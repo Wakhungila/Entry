@@ -36,11 +36,11 @@ export const ACCENT_PRESETS = [
   "#B4442F",
 ] as const;
 
-export function money(cents: number): string {
+export function money(cents: number, currency: string = "KES"): string {
   const whole = cents % 100 === 0;
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: "KES",
+    currency,
     minimumFractionDigits: whole ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(cents / 100);
