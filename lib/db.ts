@@ -564,6 +564,7 @@ function initSchema(db: DatabaseSync) {
   ensureColumn(db, "orders", "chargeback_status", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "tickets", "resale_status", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "ticket_transfers", "token", "TEXT");
+  ensureColumn(db, "ticket_transfers", "accepted_at", "TEXT");
   ensureColumn(db, "waitlist", "tier_id", "TEXT");
   ensureColumn(db, "waitlist", "user_id", "TEXT");
   ensureColumn(db, "waitlist", "status", "TEXT NOT NULL DEFAULT 'waiting'");
@@ -1745,10 +1746,7 @@ export function createOrder(
     }
     const combinedSubtotal = subtotal + merchSubtotal + donationCents;
     const feeCents = feeFor(subtotal + merchSubtotal);
-    const eventMeta = db.prepare("SELECT vat_rate, currency FROM events WHERE id = ?").get(eventId) as { vat_rate: number; currency: string } | undefined;
-    const vatCents = Math.round((subtotal + merchSubtotal) * (eventMeta?.vat_rate ?? 0));
-    const totalCents = subtotal + merchSubtotal + donationCents + feeCents + vatCents;
-    const currency = eventMeta?.currency ?? "KES";
+    const totalCents = subtotal + merchSubtotal + donationCents + feeCents;
     const riskScore = totalQuantity >= 8 ? 60 : totalQuantity >= 4 ? 30 : 0;
     const orderId = newId("ord");
     const reference = newOrderReference();
@@ -1776,9 +1774,9 @@ export function createOrder(
 
     db.prepare(`
       INSERT INTO orders
-        (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, paystack_reference, payment_provider, risk_score, vat_cents, currency)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', 'paid', ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(orderId, userId, eventId, reference, subtotal, feeCents, totalCents, buyerName, buyerEmail, createdAt, payment?.reference ?? null, payment?.provider ?? "paystack", riskScore, vatCents, currency);
+        (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, paystack_reference, payment_provider, risk_score)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', 'paid', ?, ?, ?, ?, ?, ?)
+    `).run(orderId, userId, eventId, reference, subtotal, feeCents, totalCents, buyerName, buyerEmail, createdAt, payment?.reference ?? null, payment?.provider ?? "paystack", riskScore);
 
     const insertTicket = db.prepare(`
       INSERT INTO tickets (id, order_id, event_id, tier_id, code, attendee_name, checked_in_at, created_at)

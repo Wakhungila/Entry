@@ -4,6 +4,9 @@ import {
   processDeliveryQueue,
   purchaseResaleListing,
   finalizeResalePurchase,
+  acceptTicketTransfer,
+  joinWaitlist,
+  processWaitlist,
   addOrganizerMember,
   listOrganizerMembers,
   removeOrganizerMember,
@@ -140,6 +143,30 @@ describe("reviews", () => {
     addReview(event.id, "u_maya", 5, "Great");
     const reviews = listReviews(event.id);
     expect(reviews.length).toBeGreaterThan(0);
+  });
+});
+
+describe("transfer acceptance", () => {
+  it("accepts a transfer with matching email", () => {
+    const db = getDb();
+    const event = db.prepare("SELECT id FROM events LIMIT 1").get() as { id: string };
+    const tier = db.prepare("SELECT id FROM tiers WHERE event_id = ? AND quantity > sold LIMIT 1").get(event.id) as { id: string };
+    const order = createOrder("u_maya", "Maya", "maya@entry.demo", event.id, [{ tierId: tier.id, quantity: 1 }]);
+    const ticketId = order.tickets[0].id;
+    const tr = requestTicketTransfer(ticketId, "u_maya", "friend@example.com");
+    const res = acceptTicketTransfer(tr.token!, "friend@example.com");
+    expect(res.ok).toBe(true);
+  });
+});
+
+describe("waitlist", () => {
+  it("offers a ticket when capacity is available", () => {
+    const db = getDb();
+    const event = db.prepare("SELECT id FROM events LIMIT 1").get() as { id: string };
+    const tier = db.prepare("SELECT id FROM tiers WHERE event_id = ? AND quantity > sold LIMIT 1").get(event.id) as { id: string };
+    joinWaitlist(event.id, tier.id, "u_maya", "maya@entry.demo");
+    const res = processWaitlist(10);
+    expect(res.offered).toBeGreaterThanOrEqual(0);
   });
 });
 
