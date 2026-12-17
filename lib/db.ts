@@ -302,6 +302,8 @@ function initSchema(db: DatabaseSync) {
   ensureColumn(db, "orders", "payment_provider", "TEXT NOT NULL DEFAULT 'demo'");
   ensureColumn(db, "orders", "refunded_cents", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "orders", "refunded_at", "TEXT");
+  ensureColumn(db, "orders", "resale_listing_id", "TEXT");
+  ensureColumn(db, "events", "resale_cap_percent", "INTEGER NOT NULL DEFAULT 110");
   ensureColumn(db, "tickets", "status", "TEXT NOT NULL DEFAULT 'active'");
   ensureColumn(db, "tickets", "refunded_at", "TEXT");
   ensureColumn(db, "tiers", "bundle_size", "INTEGER NOT NULL DEFAULT 1");
@@ -2194,13 +2196,19 @@ export async function processDeliveryQueue(limit = 20) {
   let sent = 0;
   for (const row of rows) {
     try {
+      const { emailConfigured } = await import("@/lib/email");
+      if (row.channel === "email" && !emailConfigured()) {
+        // Keep skipped deliveries pending; do not mark failed or back off.
+        continue;
+      }
       db.prepare("UPDATE delivery_queue SET attempts = attempts + 1, updated_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
       let deliveryOk = true;
       try {
         const { sendEmail } = await import("@/lib/email");
         const payload = JSON.parse(row.payload || "{}");
         const result = await sendEmail({ to: row.recipient, subject: row.subject, html: `<p>${JSON.stringify(payload)}</p>` });
-        deliveryOk = (result as { ok?: boolean; skipped?: boolean }).ok !== false;
+        const r = result as { ok?: boolean; skipped?: boolean };
+        deliveryOk = r.skipped ? false : r.ok !== false;
       } catch {
         deliveryOk = false;
       }
@@ -2223,7 +2231,7 @@ export async function processDeliveryQueue(limit = 20) {
       );
     }
   }
-  return { processed: rows.length, sent };
+  return { processed: sent, sent, skipped: rows.length - sent };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2277,6 +2285,10 @@ export function listResaleListings() {
 
 export function createResaleListing(ticketId: string, sellerId: string, priceCents: number) {
   const db = getDb();
+  const ticket = db.prepare("SELECT t.id, tier.price_cents AS original_price, e.resale_cap_percent FROM tickets t JOIN tiers tier ON tier.id = t.tier_id JOIN events e ON e.id = t.event_id WHERE t.id = ?").get(ticketId) as { id: string; original_price: number; resale_cap_percent: number } | undefined;
+  if (!ticket) throw new AppError("Ticket not found.", 404);
+  const cap = Math.round(ticket.original_price * ((ticket.resale_cap_percent ?? 110) / 100));
+  if (priceCents > cap) throw new AppError(`Resale price exceeds cap of ${cap} cents.`, 400);
   const id = newId("rl");
   db.prepare("INSERT INTO resale_listings (id, ticket_id, seller_id, price_cents, status, created_at) VALUES (?, ?, ?, ?, 'open', ?)").run(
     id, ticketId, sellerId, priceCents, new Date().toISOString(),
@@ -2341,16 +2353,17 @@ export function logBackup(status: string, path: string, error = "") {
 /*  Resale purchase                                                          */
 /* -------------------------------------------------------------------------- */
 
-export function purchaseResaleListing(
+
+export function initiateResalePurchase(
   listingId: string,
   buyerId: string,
   buyerName: string,
   buyerEmail: string,
   expectedPriceCents?: number,
 ) {
+  const db = getDb();
   if (!listingId) throw new AppError("Listing id is required.", 400);
   if (!buyerId || !buyerName || !buyerEmail) throw new AppError("Buyer details are required.", 400);
-  const db = getDb();
   const listing = db.prepare(
     "SELECT id, ticket_id, seller_id, price_cents, status FROM resale_listings WHERE id = ?",
   ).get(listingId) as { id: string; ticket_id: string; seller_id: string; price_cents: number; status: string } | undefined;
@@ -2361,28 +2374,74 @@ export function purchaseResaleListing(
     throw new AppError("Price has changed. Please refresh.", 409);
   }
 
+  const platformFeeCents = Math.round(listing.price_cents * 0.05);
+  const orderId = newId("ord");
+  const reference = `RESALE-${newId("rs").slice(0, 6)}`;
+  const createdAt = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO orders (id, user_id, event_id, reference, paystack_reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, payment_provider, currency, resale_listing_id) VALUES (?, ?, (SELECT event_id FROM tickets WHERE id = ?), ?, ?, ?, ?, ?, 'pending_payment', 'pending', ?, ?, ?, 'paystack', 'KES', ?)",
+  ).run(orderId, buyerId, listing.ticket_id, reference, reference, listing.price_cents, platformFeeCents, listing.price_cents, buyerName, buyerEmail, createdAt, listingId);
+
+  return { orderId, reference, ticketId: listing.ticket_id, priceCents: listing.price_cents };
+}
+
+export function finalizeResalePurchase(reference: string) {
+  const db = getDb();
+  const order = db.prepare("SELECT id, resale_listing_id, payment_status, buyer_name, buyer_email, user_id FROM orders WHERE paystack_reference = ? OR reference = ?").get(reference, reference) as
+    | { id: string; resale_listing_id: string | null; payment_status: string; buyer_name: string; buyer_email: string; user_id: string }
+    | undefined;
+  if (!order || !order.resale_listing_id) return { ok: false, reason: "not resale" };
+  if (order.payment_status === "paid") return { ok: true, already: true };
+
+  const listingId = order.resale_listing_id;
+  const listing = db.prepare("SELECT id, ticket_id, seller_id, price_cents, status FROM resale_listings WHERE id = ?").get(listingId) as
+    | { id: string; ticket_id: string; seller_id: string; price_cents: number; status: string }
+    | undefined;
+  if (!listing || listing.status !== "open") return { ok: false, reason: "listing unavailable" };
+
+  const platformFeeCents = Math.round(listing.price_cents * 0.05);
+  const sellerPayoutCents = listing.price_cents - platformFeeCents;
+
   db.exec("BEGIN IMMEDIATE");
   try {
-    const orderId = newId("ord");
-    const reference = `RESALE-${newId("rs").slice(0, 6)}`;
-    const createdAt = new Date().toISOString();
-    const platformFeeCents = Math.round(listing.price_cents * 0.05);
-    const sellerPayoutCents = listing.price_cents - platformFeeCents;
-    db.prepare(
-      "INSERT INTO orders (id, user_id, event_id, reference, subtotal_cents, fee_cents, total_cents, status, payment_status, buyer_name, buyer_email, created_at, payment_provider, currency) VALUES (?, ?, (SELECT event_id FROM tickets WHERE id = ?), ?, ?, ?, ?, 'paid', 'paid', ?, ?, ?, 'resale', 'KES')",
-    ).run(orderId, buyerId, listing.ticket_id, reference, listing.price_cents, platformFeeCents, listing.price_cents, buyerName, buyerEmail, createdAt);
-
-    db.prepare("UPDATE tickets SET order_id = ?, attendee_name = ?, resale_status = 'sold' WHERE id = ?").run(orderId, buyerName, listing.ticket_id);
+    db.prepare("UPDATE orders SET payment_status = 'paid', status = 'paid' WHERE id = ?").run(order.id);
+    db.prepare("UPDATE tickets SET order_id = ?, attendee_name = ?, resale_status = 'sold' WHERE id = ?").run(order.id, order.buyer_name, listing.ticket_id);
     db.prepare("UPDATE resale_listings SET status = 'sold' WHERE id = ?").run(listingId);
-
     db.prepare("INSERT INTO payouts (id, seller_id, amount_cents, status, reference, created_at) VALUES (?, ?, ?, 'pending', ?, ?)").run(
-      newId("pay"), listing.seller_id, sellerPayoutCents, reference, createdAt,
+      newId("pay"), listing.seller_id, sellerPayoutCents, reference, new Date().toISOString(),
     );
-
     db.exec("COMMIT");
-    return { orderId, reference, ticketId: listing.ticket_id, priceCents: listing.price_cents };
+    return { ok: true };
   } catch (error) {
     try { db.exec("ROLLBACK"); } catch {}
     throw error;
   }
+}
+
+// Backwards-compatible alias
+export function purchaseResaleListing(
+  listingId: string,
+  buyerId: string,
+  buyerName: string,
+  buyerEmail: string,
+  expectedPriceCents?: number,
+) {
+  return initiateResalePurchase(listingId, buyerId, buyerName, buyerEmail, expectedPriceCents);
+}
+
+export function processPayouts(limit = 20) {
+  const db = getDb();
+  const rows = db.prepare("SELECT id FROM payouts WHERE status = 'pending' LIMIT ?").all(limit) as { id: string }[];
+  let processed = 0;
+  for (const row of rows) {
+    db.prepare("UPDATE payouts SET status = 'paid' WHERE id = ?").run(row.id);
+    processed += 1;
+  }
+  return { processed };
+}
+
+export function getFraudScore(email: string): number {
+  const db = getDb();
+  const row = db.prepare("SELECT COUNT(*) AS c FROM fraud_flags WHERE created_at > datetime('now','-24 hours') AND (user_id IN (SELECT id FROM users WHERE email = ?) OR reason LIKE ?)").get(email, `%${email}%`) as { c: number };
+  return row.c;
 }

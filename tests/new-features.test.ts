@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import {
   processDeliveryQueue,
   purchaseResaleListing,
+  finalizeResalePurchase,
   addOrganizerMember,
   listOrganizerMembers,
   removeOrganizerMember,
@@ -25,8 +26,9 @@ describe("delivery queue", () => {
       `dq_${Date.now()}`, "a@b.com", now, now, now,
     );
     const res = await processDeliveryQueue(10);
-    expect(res.processed).toBeGreaterThan(0);
-    expect(res.sent).toBeGreaterThan(0);
+    expect(res.processed).toBe(0);
+    const row = db.prepare("SELECT status FROM delivery_queue WHERE recipient = ?").get("a@b.com") as { status: string };
+    expect(row.status).toBe("pending");
   });
 });
 
@@ -95,6 +97,7 @@ describe("resale purchase guards", () => {
     );
     const buyer = db.prepare("SELECT id, name, email FROM users WHERE email = 'admin@entry.demo'").get() as { id: string; name: string; email: string };
     const res = purchaseResaleListing(listingId, buyer.id, buyer.name, buyer.email, 1200);
+    finalizeResalePurchase(res.reference);
     const payout = db.prepare("SELECT amount_cents, status FROM payouts WHERE reference = ?").get(res.reference) as { amount_cents: number; status: string };
     expect(payout.amount_cents).toBe(1200 - Math.round(1200 * 0.05));
     expect(payout.status).toBe("pending");
@@ -114,6 +117,7 @@ describe("resale purchase", () => {
     const listingId = (db.prepare("SELECT id FROM resale_listings WHERE ticket_id = ?").get(ticketId) as { id: string }).id;
     const buyer = db.prepare("SELECT id, name, email FROM users WHERE email = 'admin@entry.demo'").get() as { id: string; name: string; email: string };
     const res = purchaseResaleListing(listingId, buyer.id, buyer.name, buyer.email, 1000);
+    finalizeResalePurchase(res.reference);
     expect(res.priceCents).toBe(1000);
     const payout = db.prepare("SELECT amount_cents FROM payouts WHERE reference = ?").get(res.reference) as { amount_cents: number };
     expect(payout.amount_cents).toBe(1000 - Math.round(1000 * 0.05));

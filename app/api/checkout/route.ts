@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { handleRouteError, jsonError, readJsonBody } from "@/lib/api";
 import { getSessionUser } from "@/lib/auth";
 import { describeBlock, findEmailBlock, findUserBlock } from "@/lib/access";
-import { getDb, isPhoneVerified } from "@/lib/db";
+import { getDb, isPhoneVerified, getFraudScore } from "@/lib/db";
 import { initializeTransaction, paystackConfigured } from "@/lib/paystack";
 import { validateCheckoutItems, validateEmail } from "@/lib/validate";
 import { validatePromoCode } from "@/lib/promo";
@@ -39,6 +39,7 @@ export async function POST(request: Request) {
     }
   } catch {}
   if (!validateEmail(buyerEmail)) return jsonError("Enter a valid email address.");
+  if (getFraudScore(buyerEmail) > 5) return jsonError("Checkout blocked for security review.", 403);
   const emailBlock = findEmailBlock(buyerEmail);
   if (emailBlock) return jsonError("Tickets cannot be sent to this email address.", 403);
 

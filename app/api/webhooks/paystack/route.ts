@@ -80,6 +80,21 @@ export async function POST(request: Request) {
       flagFraud({ email: buyerEmail, ip: "", reason: `Paystack amount mismatch: paid ${verified.amount}, expected ${expectedTotal}`, severity: "high" });
       return NextResponse.json({ received: true });
     }
+    const resaleListingId = metadata.resaleListingId ? String(metadata.resaleListingId) : "";
+    if (resaleListingId) {
+      try {
+        const { finalizeResalePurchase } = await import("@/lib/db");
+        await finalizeResalePurchase(reference);
+        try {
+          const { newId } = await import("@/lib/security");
+          getDb().prepare("INSERT OR IGNORE INTO webhook_events (id, provider, event_type, reference, processed_at) VALUES (?, ?, ?, ?, ?)").run(newId("wh"), "paystack", "charge.success", reference, new Date().toISOString());
+        } catch {}
+      } catch (err) {
+        console.error("[webhook] resale finalize failed", err);
+      }
+      return NextResponse.json({ received: true });
+    }
+
     if (userId && eventId && buyerName && buyerEmail && items.length && reference) {
       try {
         const order = createOrder(
